@@ -761,7 +761,7 @@ async function commitReleaseWithoutEvidence(d){
   if(d.channel!==SCG_PUBLIC_CENTER)return {updates,event:null};
   const nextEpoch=Number(center.portalEpoch||0)+1;
   tx.update(channelRef,{portalEpoch:nextEpoch,lastNoEvidenceInvoice:d.invoices[0],lastNoEvidenceId:d.id});
-  return {updates,event:{revision:Number(center.revision||0),epoch:nextEpoch,evidenceCount:Number(center.evidenceCount||0),reportDate:String(center.lastDate||''),code:d.consultant,delivered:updates.length,withoutEvidence:true}};
+  return {updates,event:{rows:updates,revision:Number(center.revision||0),epoch:nextEpoch,evidenceCount:Number(center.evidenceCount||0),reportDate:String(center.lastDate||''),code:d.consultant,delivered:updates.length,withoutEvidence:true}};
  });
  if(epoch===sessionEpoch){confirmedDeliveryRows(d,result.updates);return scgPubAfterSaved(result.event,d.channel)}return false;
 }
@@ -773,7 +773,7 @@ async function commitDelivery(d){if(d.noEvidence)return commitReleaseWithoutEvid
  const epoch=sessionEpoch,result=await runTransaction(db,async tx=>{let [c,e,...rs]=await Promise.all([tx.get(channelRef),tx.get(ev),...refs.map(r=>tx.get(r))]);if(e.exists()){if(rs.every(r=>r.exists()&&r.data().evidenceId===d.id))return {updates:rs.map(r=>r.data()),event:null};throw Error('La evidencia ya existe, pero sus pedidos no coinciden.');}if(!c.exists()||!c.data().enabled)throw Error('Canal deshabilitado.');if(c.data().importLock&&Date.now()-c.data().importLock.at<15*60*1000)throw Error('Carga de reporte en curso. Reintenta después.');
  let updates=rs.map(r=>{if(!r.exists()||r.data().consultant!==d.consultant)throw Error('Pedido no encontrado.');return manualOrder(r.data(),d.id,user.uid,d.operator,d.notes,ts);});
  tx.set(ev,{id:d.id,createdAt:ts,channel:d.channel,invoices:d.invoices,consultant:d.consultant,operator:d.operator,uid:user.uid,notes:d.notes,mime:d.blob.type,bytes:d.blob.size,image:bytes});
- updates.forEach((o,i)=>tx.set(refs[i],o));tx.update(channelRef,{usedBytes:(c.data().usedBytes||0)+d.blob.size,evidenceCount:(c.data().evidenceCount||0)+1});return {updates,event:{revision:Number(c.data().revision||0),epoch:Number(c.data().portalEpoch||0),evidenceCount:Number(c.data().evidenceCount||0)+1,reportDate:String(c.data().lastDate||''),code:d.consultant,delivered:updates.length}};});if(epoch===sessionEpoch){confirmedDeliveryRows(d,result.updates);return scgPubAfterSaved(result.event,d.channel)}return false;}
+ updates.forEach((o,i)=>tx.set(refs[i],o));tx.update(channelRef,{usedBytes:(c.data().usedBytes||0)+d.blob.size,evidenceCount:(c.data().evidenceCount||0)+1});return {updates,event:{rows:updates,revision:Number(c.data().revision||0),epoch:Number(c.data().portalEpoch||0),evidenceCount:Number(c.data().evidenceCount||0)+1,reportDate:String(c.data().lastDate||''),code:d.consultant,delivered:updates.length}};});if(epoch===sessionEpoch){confirmedDeliveryRows(d,result.updates);return scgPubAfterSaved(result.event,d.channel)}return false;}
 
 async function getEvidence(o){if(S.mode==='demo'){let d=await idb('photos','get','demo:'+o.evidenceId);if(!d)throw Error('Evidencia no encontrada en este dispositivo.');return d;}
  if(S.mode!=='cloud'||!user||!S.profile?.enabled||!['supervisor','operator'].includes(S.role))throw Error('Acceso no autorizado.');
@@ -802,6 +802,7 @@ async function setupCloud(config,trusted){let attempt=++connectAttempt;S.mode='l
    if(snap.metadata.fromCache){if(previous!=='waiting')S.syncCenters='cache';paintConnection();return;}
    S.syncCenters='server';
    const next=snap.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>a.id.localeCompare(b.id,undefined,{numeric:true}));
+   const scgCenter=next.find(c=>c.id===SCG_PUBLIC_CENTER);if(canSuper()&&scgDistInitialEpoch!==epoch&&scgCenter?.lastDate&&!scgCenter.importLock&&!scgCenter.portalImportPending&&!snap.metadata.hasPendingWrites){scgDistInitialEpoch=epoch;if(!scgDistTask)void scgDistQueue()}
    const oldCenter=chan(),newCenter=next.find(c=>c.id===S.channel),revisionChanged=!!oldCenter&&!!newCenter&&((oldCenter.revision||0)!==(newCenter.revision||0)||oldCenter.lastDate!==newCenter.lastDate);const changed=previous==='waiting'||JSON.stringify(S.channels)!==JSON.stringify(next);S.channels=next;
    let switched=false;
    if(!S.channels.some(c=>c.id===S.channel&&c.enabled)){
@@ -942,10 +943,10 @@ async function scgPubIncrement(event){
  if(fallback)return scgPubFull(false);
  scgPubSetStatus('Consulta pública actualizada.');return {ok:true}
 }
-// Distribución: replicated reduced SCG index. No reads of orders or evidence here.
+// Only a reduced, bounded per-member order projection is published. No evidence or comments.
 const SCG_DIST_CONFIG={apiKey:'AIzaSyDczABAPZMgxEothKSfeXMBPbQ9IkmVwQo',authDomain:'distribucion-b0ee1.firebaseapp.com',projectId:'distribucion-b0ee1',storageBucket:'distribucion-b0ee1.firebasestorage.app',messagingSenderId:'778400383934',appId:'1:778400383934:web:9192b990afcb338ba06fef'};
-const SCG_DIST_APP='distribucion-emisor-scg-v1',SCG_DIST_KEY='scg-distribucion-pendiente-v1',SCG_DIST_BATCH=350;
-let scgDistStatus='',scgDistUid='',scgDistError=false,scgDistTask=null,scgDistRequested=false,scgDistPendingMemory=false;
+const SCG_DIST_APP='distribucion-emisor-scg-v1',SCG_DIST_KEY='scg-distribucion-pendiente-v1',SCG_DIST_BATCH=300,SCG_DIST_MODE='mirror-device-v2',SCG_DIST_LIMIT=4000;
+let scgDistStatus='',scgDistUid='',scgDistError=false,scgDistTask=null,scgDistRequested=false,scgDistPendingMemory=false,scgDistEvent=null,scgDistForce=false,scgDistInitialEpoch=-1;
 function scgDistPending(){try{return scgDistPendingMemory||localStorage.getItem(SCG_DIST_KEY)==='1'}catch{return scgDistPendingMemory}}
 function scgDistMark(pending){scgDistPendingMemory=pending;try{if(pending)localStorage.setItem(SCG_DIST_KEY,'1');else localStorage.removeItem(SCG_DIST_KEY)}catch{}}
 function scgDistNotice(){
@@ -965,96 +966,161 @@ async function scgDistConnect(epoch){
  scgPubCheckSession(epoch);scgDistUid=a.currentUser.uid;
  return FB.getFirestore(app);
 }
-function scgDistFlags(counts){
- const flags=Object.create(null),keys=Object.keys(counts||{});
- if(keys.length>SCG_PUBLIC_MAX)throw Error('Límite preventivo de socios SCG superado.');
- for(const code of keys){
-  const v=counts[code];
-  if(scgPubCode(code)!==code||!Number.isSafeInteger(v?.a)||!Number.isSafeInteger(v?.w)||v.a<0||v.w<0||!(v.a||v.w))throw Error('Índice SCG no compatible.');
-  flags[code]=(v.a>0?1:0)|(v.w>0?2:0);
- }
- return flags;
+function scgDistPeriod(now=Date.now()){
+ const p=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guayaquil',year:'numeric',month:'2-digit'}).format(new Date(now));
+ const [y,m]=p.split('-').map(Number);
+ const before=new Date(Date.UTC(y,m-2,1)).toISOString().slice(0,10);
+ return {period:p,cutoff:Date.parse(before+'T00:00:00-05:00')};
 }
-function scgDistPlan(oldFlags,newFlags){
- const result=[];
- for(const code of Object.keys(oldFlags))if(!Object.hasOwn(newFlags,code))result.push([code,0]);
- for(const [code,flags] of Object.entries(newFlags))if(oldFlags[code]!==flags)result.push([code,flags]);
- return result;
+function scgDistOrder(o,cutoff){
+ const member=scgPubCode(o?.consultant),order=String(o?.invoice??'').trim(),fullName=String(o?.name??'').trim().replace(/\s+/g,' ').slice(0,120),parts=fullName.split(' '),name=parts.length>2?parts[0]+' '+parts.at(-1):fullName;
+ if(!member||!/^\d{1,24}$/.test(order))return null;
+ let status='',closedAt=0;
+ if(o.status==='cancelled')return null;
+ if(o.cancelled!==true&&o.present===true&&['available','waiting'].includes(o.status)&&!Number(o.closedAt||0))status=o.status;
+ else if(['manual','auto'].includes(o.status)&&Number.isSafeInteger(o.closedAt)&&o.closedAt>=cutoff){status='delivered';closedAt=o.closedAt}
+ if(!status)return null;
+ return {member,entry:{order,name,status,closedAt}};
 }
-async function scgDistSnapshot(epoch){
- const refs=scgPubRefs();
- const [c,m,p]=await Promise.all([FB.getDocFromServer(refs.center),FB.getDocFromServer(refs.meta),FB.getDocFromServer(refs.private)]);
- scgPubCheckSession(epoch);
- const marker=scgPubMarker(c.data()),meta=m.data(),priv=p.data();
- if(!meta||!priv||meta.ready!==true||meta.job||!scgPubSame(meta,marker)||!scgPubSame(priv,marker)||priv.generation!==meta.generation||!Number.isSafeInteger(meta.generation)||meta.generation<1)throw Error('El índice SCG aún no está confirmado. Reintenta después de la carga o entrega.');
- const flags=scgDistFlags(priv.counts);
- if(Object.keys(flags).length!==meta.members)throw Error('El índice SCG no coincide con su confirmación.');
- return {sourceGeneration:meta.generation,flags};
+function scgDistEntries(rows,cutoff){
+ const map=Object.create(null);
+ for(const o of rows){const v=scgDistOrder(o,cutoff);if(!v)continue;const entries=map[v.member]||(map[v.member]=Object.create(null));entries[v.entry.order]=v.entry}
+ if(Object.keys(map).length>SCG_DIST_LIMIT||Object.values(map).some(e=>Object.keys(e).length>100))throw Error('Límite preventivo del índice SCG superado. No se publicó una lista incompleta.');
+ return map;
 }
-async function scgDistPublish(epoch){
- const d=await scgDistConnect(epoch),snap=await scgDistSnapshot(epoch),source=snap.sourceGeneration,future=snap.flags;
+async function scgDistHash(entries){
+ const data=JSON.stringify(Object.keys(entries).sort().map(k=>{let x=entries[k];return [k,x.order,x.name,x.status,x.closedAt]}));
+ const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(data));
+ return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
+}
+function scgDistPayload(entries){const all=Object.values(entries);return {entries,available:all.some(o=>o.status==='available'),waiting:all.some(o=>o.status==='waiting'),updatedAt:FB.serverTimestamp()}}
+function scgDistAfter(a,b){return !!a&&!!b&&['revision','epoch','evidenceCount'].every(k=>Number(a[k])>=Number(b[k]))&&a.reportDate>=b.reportDate&&!scgPubSame(a,b)}
+function scgDistNextDelivery(old,event,marker){
+ return !!old&&!!event&&Array.isArray(event.rows)&&event.rows.length===event.delivered&&event.rows.length>0&&scgPubSame(event,marker)&&old.revision===marker.revision&&old.reportDate===marker.reportDate&&old.epoch===marker.epoch-(event.withoutEvidence?1:0)&&old.evidenceCount===marker.evidenceCount-(event.withoutEvidence?0:1);
+}
+async function scgDistPublish(epoch,event=null,force=false){
+ const d=await scgDistConnect(epoch),center=scgPubRefs().center;
  const cfg=FB.doc(d,'portal_config','public'),state=FB.doc(d,'portal_scg_push','current'),report=FB.doc(d,'portal_push_state','scg');
- const member=code=>FB.doc(d,'portal_scg',code);
- let reads=0,writes=0,packets=0;
- const versionOf=c=>Number(c?.scgGeneration||0);
- const stateValid=(s,c)=>!!s&&Number.isSafeInteger(s.sourceGeneration)&&s.configGeneration===versionOf(c)&&typeof s.complete==='boolean'&&s.flags&&typeof s.flags==='object'&&!Array.isArray(s.flags);
- // Initial or manual-repair reconciliation: list only the already reduced destination index.
- // Every ordinary delivery/load compares this compact manifest (two documents), not the collection.
- for(let attempt=0;attempt<6;attempt++){
+ const member=code=>FB.doc(d,'portal_scg',code),versionOf=c=>Number(c?.scgGeneration||0);
+ let reads=0,writes=0,packets=0,sourceReads=0;
+ const {period,cutoff}=scgDistPeriod();
+ // Start each attempt on the actual server-confirmed center, not a browser draft or the old flags index.
+ for(let attempt=0;attempt<5;attempt++){
   scgPubCheckSession(epoch);
-  const [cfg0,state0]=await Promise.all([FB.getDocFromServer(cfg),FB.getDocFromServer(state)]);reads+=2;
-  if(!cfg0.exists())throw Error('Falta la configuración pública de Distribución.');
-  const c=cfg0.data(),s=state0.data(),generation=versionOf(c),valid=stateValid(s,c);
-  if(Number(s?.sourceGeneration||0)>source)return {reads,writes,obsolete:true};
-  if(valid&&s.sourceGeneration===source&&s.complete&&c.scgMode==='mirror-device-v1'&&c.scgReady===true)return {reads,writes};
-  let published;
-  if(valid)published={...s.flags};
-  else{
-   const existing=await FB.getDocsFromServer(FB.query(FB.collection(d,'portal_scg'),FB.limit(SCG_PUBLIC_MAX+1)));reads+=Math.max(1,existing.size);
-   if(existing.size>SCG_PUBLIC_MAX)throw Error('Límite preventivo del índice de Distribución superado.');
-   published=Object.create(null);
-   for(const row of existing.docs){const v=row.data();published[row.id]=(v.available===true?1:0)|(v.waiting===true?2:0)}
+  const [c0,s0,origin]=await Promise.all([FB.getDocFromServer(cfg),FB.getDocFromServer(state),FB.getDocFromServer(center)]);reads+=2;sourceReads++;
+  if(!c0.exists())throw Error('Falta configuración pública de Distribución.');
+  const c=c0.data(),s=s0.data(),generation=versionOf(c),marker=scgPubMarker(origin.data());
+  const valid=c.scgMode===SCG_DIST_MODE&&s?.version===2&&s.configGeneration===generation&&s.hashes&&typeof s.hashes==='object'&&!Array.isArray(s.hashes)&&s.marker;
+  if(valid&&scgDistAfter(s.marker,marker)){if(!s.complete)throw Error('Hay una publicación más reciente pendiente de confirmación.');return {reads,writes,sourceReads,obsolete:true}}
+  if(!force&&valid&&s.complete===true&&c.scgReady===true&&s.period===period&&scgPubSame(s.marker,marker))return {reads,writes,sourceReads};
+  let hashes=valid&&!force?{...s.hashes}:Object.create(null),plan=[],delta=false;
+  if(!force&&valid&&s.complete===true&&c.scgReady===true&&s.period===period&&scgDistNextDelivery(s.marker,event,marker)){
+   const code=scgPubCode(event.code);
+   if(code){
+    const prev=await FB.getDocFromServer(member(code));reads++;
+    const old=prev.data()?.entries;
+    if(old&&prev.exists()&&await scgDistHash(old)===hashes[code]){
+     const entries={...old};let safe=true;
+     for(const row of event.rows){
+      const v=scgDistOrder(row,cutoff);
+      if(!v||v.member!==code||v.entry.status!=='delivered'||!Object.hasOwn(entries,v.entry.order)){safe=false;break}
+      entries[v.entry.order]=v.entry;
+     }
+     if(safe&&Object.keys(entries).length<=100){const hash=await scgDistHash(entries);if(hash!==hashes[code])plan.push({code,entries,hash});delta=true}
+    }
+   }
   }
-  const plans=scgDistPlan(published,future);
-  // No additional source reads during normal operation. Every destination chunk uses a
-  // generation guard; a newer confirmed source or manual repair wins, never an older snapshot.
-  const items=plans.slice(0,SCG_DIST_BATCH),complete=items.length===plans.length;
-  const next={...published};
-  for(const [code,value] of items){if(value)next[code]=value;else delete next[code]}
-  let committed=false,obsolete=false;
-  await FB.runTransaction(d,async tx=>{
-   committed=false;obsolete=false;scgPubCheckSession(epoch);
-   const [current,prior]=await Promise.all([tx.get(cfg),tx.get(state)]);reads+=2;
-   const cp=current.data(),sp=prior.data();
-   if(Number(sp?.sourceGeneration||0)>source){obsolete=true;return}
-   if(!current.exists()||versionOf(cp)!==generation||Number(sp?.sourceGeneration||0)!==Number(s?.sourceGeneration||0))return;
-   for(const [code,flags] of items){if(flags)tx.set(member(code),{available:!!(flags&1),waiting:!!(flags&2),updatedAt:FB.serverTimestamp()});else tx.delete(member(code))}
-   tx.set(state,{sourceGeneration:source,configGeneration:generation+1,complete,flags:next,updatedAt:FB.serverTimestamp()});
-   tx.update(cfg,{scgMode:'mirror-device-v1',scgReady:complete,scgGeneration:generation+1,...(complete?{scgSyncAt:FB.serverTimestamp()}:{})});
-   if(complete)tx.set(report,{lastSuccess:FB.serverTimestamp(),packets:packets+1,members:writes+items.length,complete:true});
-   committed=true;
-  });
-  if(obsolete)return {reads,writes,obsolete:true};
-  if(!committed)continue;
-  writes+=items.length;packets++;
-  if(complete)return {reads,writes};
-  // A confirmed chunk does not consume a contention-attempt allowance.
-  attempt=-1;
+  if(!force&&!delta&&valid&&s.complete===true&&c.scgReady===true&&s.period===period&&event?.kind==='import'&&scgPubSame(event.base,s.marker)&&scgPubSame(event.marker,marker)&&Array.isArray(event.changes)){
+   const affected=new Map();
+   const add=(code,action)=>{if(!code)return;if(!affected.has(code))affected.set(code,[]);affected.get(code).push(action)};
+   for(const ch of event.changes){
+    const prior=scgPubCode(ch.before?.consultant),after=scgDistOrder(ch.after,cutoff);
+    if(prior)add(prior,{remove:String(ch.before.invoice)});
+    if(after)add(after.member,{entry:after.entry});
+   }
+   const keys=Array.from(affected.keys());let safe=true,changes=[];
+   for(let off=0;off<keys.length;off+=20){
+    const slice=keys.slice(off,off+20);
+    const docs=await Promise.all(slice.map(async code=>{if(!Object.hasOwn(hashes,code))return null;reads++;return FB.getDocFromServer(member(code))}));
+    for(let i=0;i<slice.length;i++){
+     const code=slice[i],doc=docs[i],old=doc?.data()?.entries;
+     if(Object.hasOwn(hashes,code)&&(!old||!doc.exists()||await scgDistHash(old)!==hashes[code])){safe=false;break}
+     const entries={...(old||{})};
+     for(const change of affected.get(code)){if(change.remove)delete entries[change.remove];else entries[change.entry.order]=change.entry}
+     if(Object.keys(entries).length>100)throw Error('Límite preventivo de pedidos por socio.');
+     const hash=Object.keys(entries).length?await scgDistHash(entries):'';
+     if(hash!==(hashes[code]||''))changes.push({code,entries:hash?entries:null,hash});
+    }
+    if(!safe)break;
+   }
+   if(safe){plan=changes;delta=true}
+  }
+  if(!delta){
+   // Migration, confirmed report load, missed delivery, or month rollover only: active report
+   // plus recent closures, never the full history or photos. Compare hashes before writing.
+   const ref=FB.collection(db,'centers',SCG_PUBLIC_CENTER,'orders');
+   const [active,closed]=await Promise.all([
+    FB.getDocsFromServer(FB.query(ref,FB.where('present','==',true),FB.limit(SCG_DIST_LIMIT+1))),
+    FB.getDocsFromServer(FB.query(ref,FB.where('closedAt','>=',cutoff),FB.limit(SCG_DIST_LIMIT+1)))
+   ]);sourceReads+=Math.max(1,active.size)+Math.max(1,closed.size);
+   if(active.size>SCG_DIST_LIMIT||closed.size>SCG_DIST_LIMIT)throw Error('Límite preventivo de pedidos SCG alcanzado. No se publicó un índice parcial.');
+   const unique=new Map([...active.docs,...closed.docs].map(r=>[r.id,r.data()]));
+   const future=scgDistEntries(unique.values(),cutoff);
+   if(!valid||force){
+    const previous=await FB.getDocsFromServer(FB.query(FB.collection(d,'portal_scg'),FB.limit(SCG_DIST_LIMIT+1)));reads+=Math.max(1,previous.size);
+    if(previous.size>SCG_DIST_LIMIT)throw Error('Límite preventivo de socios publicados alcanzado.');
+    for(const row of previous.docs)hashes[row.id]=row.data()?.entries?await scgDistHash(row.data().entries):'legacy';
+   }
+   for(const [code,entries] of Object.entries(future)){const hash=await scgDistHash(entries);if(hash!==hashes[code])plan.push({code,entries,hash})}
+   for(const code of Object.keys(hashes))if(!Object.hasOwn(future,code))plan.push({code,entries:null,hash:''});
+  }
+  // Deliberately process deletes before additions to keep the manifest bounded during migration.
+  plan.sort((a,b)=>Number(!!a.entries)-Number(!!b.entries));
+  const verify=await FB.getDocFromServer(center);sourceReads++;
+  if(!scgPubSame(scgPubMarker(verify.data()),marker)){event=null;continue}
+  if(force&&valid&&s.complete===true&&c.scgReady===true&&s.period===period&&scgPubSame(s.marker,marker)&&!plan.length&&JSON.stringify(Object.entries(hashes).sort())===JSON.stringify(Object.entries(s.hashes).sort()))return {reads,writes,sourceReads};
+  let committed=false,conflict=false;
+  // Write all chunks against the same snapshot; only a final confirmed chunk marks ready.
+  for(let offset=0;offset<Math.max(1,plan.length);offset+=SCG_DIST_BATCH){
+   const items=plan.slice(offset,offset+SCG_DIST_BATCH),complete=offset+items.length>=plan.length;
+   const baseGen=versionOf(c)+Math.floor(offset/SCG_DIST_BATCH);
+   if(offset){const latest=await FB.getDocFromServer(center);sourceReads++;if(!scgPubSame(scgPubMarker(latest.data()),marker)){conflict=true;break}}
+   const next={...hashes};for(const item of items){if(item.entries)next[item.code]=item.hash;else delete next[item.code]}
+   if(Object.keys(next).length>SCG_DIST_LIMIT)throw Error('Límite preventivo del manifiesto SCG.');
+   committed=false;
+   await FB.runTransaction(d,async tx=>{
+    scgPubCheckSession(epoch);committed=false;
+    const [current,prior]=await Promise.all([tx.get(cfg),tx.get(state)]);reads+=2;
+    const cp=current.data(),sp=prior.data();
+    if(!current.exists()||versionOf(cp)!==baseGen)return;
+    if(sp?.version===2&&scgDistAfter(sp.marker,marker))return;
+    for(const item of items){if(item.entries)tx.set(member(item.code),scgDistPayload(item.entries));else tx.delete(member(item.code))}
+    tx.set(state,{version:2,marker,period,configGeneration:baseGen+1,complete,hashes:next,updatedAt:FB.serverTimestamp()});
+    tx.update(cfg,{scgMode:SCG_DIST_MODE,scgReady:complete,scgGeneration:baseGen+1,...(complete?{scgSyncAt:FB.serverTimestamp()}:{})});
+    if(complete)tx.set(report,{lastSuccess:FB.serverTimestamp(),packets:packets+1,members:writes+items.length,complete:true});
+    committed=true;
+   });
+   if(!committed){conflict=true;break}
+   hashes=next;writes+=items.length;packets++;
+   if(complete)return {reads,writes,sourceReads};
+  }
+  if(conflict){event=null;continue}
  }
- throw Error('Otra sesión está publicando SCG. Reintenta la publicación confirmada.');
+ throw Error('Otra sesión o un cambio de SCG interrumpió la publicación. Se conserva la operación original; reintenta.');
 }
-function scgDistQueue(){
- scgDistRequested=true;scgDistMark(true);
+function scgDistQueue(event=null,force=false){
+ // If two operations coalesce, use the latest confirmed event; gap detection safely rebuilds.
+ scgDistEvent=event;scgDistForce=scgDistForce||force;scgDistRequested=true;scgDistMark(true);
  if(scgDistTask)return scgDistTask;
  const epoch=sessionEpoch;
  scgDistTask=(async()=>{
   let last=null;
   while(scgDistRequested){
-   scgDistRequested=false;
+   const next=scgDistEvent,repair=scgDistForce;scgDistEvent=null;scgDistForce=false;scgDistRequested=false;
    try{
     scgDistSet('Publicando cambios confirmados…');
-    last=await scgDistPublish(epoch);
-    if(!scgDistRequested){scgDistMark(false);scgDistSet(last.obsolete?'Distribución ya recibió una publicación más reciente.':'Distribución actualizada · '+num(last.writes)+' escrituras de socios · '+num(last.reads)+' lecturas de publicación.')}
+    last=await scgDistPublish(epoch,next,repair);
+    if(!scgDistRequested){scgDistMark(false);scgDistSet(last.obsolete?'Distribución ya recibió una publicación más reciente.':'Distribución actualizada · '+num(last.writes)+' escrituras de socios · '+num(last.reads)+' lecturas de publicación · '+num(last.sourceReads)+' lecturas SCG.')}
    }catch(e){
     scgDistMark(true);
     if(epoch===sessionEpoch){
@@ -1065,24 +1131,25 @@ function scgDistQueue(){
    }
   }
   return last;
- })().finally(()=>{scgDistTask=null;if(scgDistRequested&&S.mode==='cloud'&&S.profile?.enabled)void scgDistQueue()});
+ })().finally(()=>{scgDistTask=null;if(scgDistRequested&&S.mode==='cloud'&&S.profile?.enabled){const next=scgDistEvent;void scgDistQueue(next,scgDistForce)}});
  return scgDistTask;
 }
 async function scgDistRetry(){
  if(S.mode!=='cloud'||FB?.projectId!=='scg-despacho'||!S.profile?.enabled)return;
  if(scgDistTask)return scgDistTask;
+ // Preserve the independent original SCG public index; destination publication does not depend on it.
  return scgPubSafe({channel:SCG_PUBLIC_CENTER});
 }
 
 // Await publication after confirmed business operation; failure never invalidates a saved photo/report.
 async function scgPubSafe({event=null,force=false,channel=SCG_PUBLIC_CENTER}={}){
  if(S.mode!=='cloud'||channel!==SCG_PUBLIC_CENTER)return true;
- scgDistMark(true);
+ void scgDistQueue(event,force);
  try{
   if(scgPublicTask){try{await scgPublicTask}catch{}}
-  const task=event?scgPubIncrement(event):scgPubFull(force);scgPublicTask=task;
-  try{await task;void scgDistQueue();return true}finally{if(scgPublicTask===task)scgPublicTask=null}
- }catch(e){console.warn('Consulta pública SCG pendiente',e?.code||e?.message);scgPubSetStatus('Consulta pública pendiente: '+(e?.message||'No se confirmó.'));scgDistSet('La operación original está confirmada. Consulta SCG pendiente; reintenta la publicación.',true);return false}
+  const task=event&&event.kind!=='import'?scgPubIncrement(event):scgPubFull(force);scgPublicTask=task;
+  try{await task;return true}finally{if(scgPublicTask===task)scgPublicTask=null}
+ }catch(e){console.warn('Consulta pública SCG pendiente',e?.code||e?.message);scgPubSetStatus('Consulta pública pendiente: '+(e?.message||'No se confirmó.'));return false}
 }
 
 // Keep the confirmed-photo workflow responsive if a public rebuild takes longer.
@@ -1116,7 +1183,7 @@ async function applyImport(){
  if(!$('complete')?.checked){importFailure(Error('Marca la confirmación de reporte completo antes de guardar.'));return;}
  if(p.channel!==importTarget().id||p.date!==$('reportDate')?.value||S.importText!==$('reportText')?.value){S.preview=null;importFailure(Error('El reporte o la fecha cambió. Valida nuevamente.'));render();return;}
  S.busy=true;render();let progress=$('importProgress');if(progress)progress.textContent='Procesando cambios…';
- let lockId=uid(),locked=false,epoch=sessionEpoch;
+ let lockId=uid(),locked=false,epoch=sessionEpoch,distBase=null,distEvent=null,distChanges=[];
  try{
   if(S.mode==='demo'){
    let c=demo.channels.find(c=>c.id===p.channel);if(!c){if(!p.createCenter)throw Error('El centro cambió. Valida nuevamente.');c={...defaultChannel,extra:{...defaultChannel.extra}};demo.channels.push(c);}
@@ -1126,14 +1193,14 @@ async function applyImport(){
    const cref=FB.doc(db,'centers',p.channel);
    if(!p.createCenter&&!p.plan.updates.length&&p.baseDate===p.date&&!p.portalImportPending){let current=await FB.getDocFromServer(cref);if(!current.exists()||!current.data().enabled||(current.data().revision||0)!==p.revision||(current.data().lastDate||'')!==p.baseDate)throw Error('El reporte cambió en otro equipo. Valida nuevamente.');}
    else{
-    await FB.runTransaction(db,async tx=>{let r=await tx.get(cref),c=r.data(),lock={id:lockId,at:Date.now(),uid:user.uid};if(!r.exists()){if(!p.createCenter||p.channel!==defaultChannel.id)throw Error('El centro dejó de existir. Valida nuevamente.');tx.set(cref,{...defaultChannel,extra:{...defaultChannel.extra},revision:0,importLock:lock,...(p.channel===SCG_PUBLIC_CENTER?{portalEpoch:1,portalImportPending:true}:{})});return;}
+    distBase=await FB.runTransaction(db,async tx=>{let r=await tx.get(cref),c=r.data(),lock={id:lockId,at:Date.now(),uid:user.uid};if(!r.exists()){if(!p.createCenter||p.channel!==defaultChannel.id)throw Error('El centro dejó de existir. Valida nuevamente.');tx.set(cref,{...defaultChannel,extra:{...defaultChannel.extra},revision:0,importLock:lock,...(p.channel===SCG_PUBLIC_CENTER?{portalEpoch:1,portalImportPending:true}:{})});return;}
      if(p.createCenter||!c.enabled||(c.lastDate||'')!==p.baseDate||(c.revision||0)!==p.revision)throw Error('El reporte o el centro cambió en otro equipo. Valida nuevamente.');
-     if(c.importLock&&Date.now()-c.importLock.at<900000)throw Error('Otra carga está en curso.');tx.update(cref,{importLock:lock,...(p.channel===SCG_PUBLIC_CENTER?{portalEpoch:Number(c.portalEpoch||0)+1,portalImportPending:true}:{})});});locked=true;
-    const ts=Date.now(),updates=p.plan.updates;for(let i=0;i<updates.length;i+=50){let chunk=updates.slice(i,i+50);await FB.runTransaction(db,async tx=>{let c=await tx.get(cref);if(c.data()?.importLock?.id!==lockId)throw Error('Se perdió el bloqueo de carga.');let refs=chunk.map(o=>FB.doc(db,'centers',p.channel,'orders',o.next.invoice)),rs=await Promise.all(refs.map(r=>tx.get(r)));for(let j=0;j<chunk.length;j++){let old=rs[j].exists()?rs[j].data():null;let update=chunk[j].row?changeOrder(old,chunk[j].row,ts):old?closeAbsent(old,ts):null;if(update)tx.set(refs[j],update);}tx.update(cref,{'importLock.at':Date.now()});});if($('importProgress'))$('importProgress').textContent='Procesados '+Math.min(i+50,updates.length)+' de '+updates.length+' cambios';}
-    await FB.runTransaction(db,async tx=>{let r=await tx.get(cref);if(r.data()?.importLock?.id!==lockId)throw Error('Bloqueo perdido.');tx.update(cref,{lastDate:p.date,revision:p.revision+1,importLock:FB.deleteField(),...(p.channel===SCG_PUBLIC_CENTER?{portalImportPending:false}:{})});});locked=false;
+     if(c.importLock&&Date.now()-c.importLock.at<900000)throw Error('Otra carga está en curso.');tx.update(cref,{importLock:lock,...(p.channel===SCG_PUBLIC_CENTER?{portalEpoch:Number(c.portalEpoch||0)+1,portalImportPending:true}:{})});return p.channel===SCG_PUBLIC_CENTER&&c.lastDate&&!c.importLock&&!c.portalImportPending?scgPubMarker(c):null;});locked=true;
+    const ts=Date.now(),updates=p.plan.updates;for(let i=0;i<updates.length;i+=50){let chunk=updates.slice(i,i+50);const committedChanges=await FB.runTransaction(db,async tx=>{let c=await tx.get(cref);if(c.data()?.importLock?.id!==lockId)throw Error('Se perdió el bloqueo de carga.');let refs=chunk.map(o=>FB.doc(db,'centers',p.channel,'orders',o.next.invoice)),rs=await Promise.all(refs.map(r=>tx.get(r))),changes=[];for(let j=0;j<chunk.length;j++){let old=rs[j].exists()?rs[j].data():null;let update=chunk[j].row?changeOrder(old,chunk[j].row,ts):old?closeAbsent(old,ts):null;if(update){tx.set(refs[j],update);if(p.channel===SCG_PUBLIC_CENTER)changes.push({before:old?{consultant:old.consultant,invoice:old.invoice}:null,after:{consultant:update.consultant,invoice:update.invoice,name:update.name,status:update.status,present:update.present,closedAt:update.closedAt,cancelled:update.cancelled}})}}tx.update(cref,{'importLock.at':Date.now()});return changes;});distChanges.push(...committedChanges);if($('importProgress'))$('importProgress').textContent='Procesados '+Math.min(i+50,updates.length)+' de '+updates.length+' cambios';}
+    const distMarker=await FB.runTransaction(db,async tx=>{let r=await tx.get(cref);if(r.data()?.importLock?.id!==lockId)throw Error('Bloqueo perdido.');tx.update(cref,{lastDate:p.date,revision:p.revision+1,importLock:FB.deleteField(),...(p.channel===SCG_PUBLIC_CENTER?{portalImportPending:false}:{})});return p.channel===SCG_PUBLIC_CENTER?scgPubMarker({...r.data(),lastDate:p.date,revision:p.revision+1,importLock:null,portalImportPending:false}):null;});locked=false;if(distBase&&distMarker)distEvent={kind:'import',base:distBase,marker:distMarker,changes:distChanges};
    }
   }
-  const portalOk=await scgPubSafe({channel:p.channel});if(epoch!==sessionEpoch)return;S.preview=null;S.importText='';S.importError='';resetReportViews();S.busy=false;await go('towers');toast('Reporte actualizado. '+p.plan.counts.unchanged+' pedidos sin cambios.'+(portalOk?'':' Consulta pública pendiente de publicar.'));
+  const portalOk=await scgPubSafe({channel:p.channel,event:distEvent});if(epoch!==sessionEpoch)return;S.preview=null;S.importText='';S.importError='';resetReportViews();S.busy=false;await go('towers');toast('Reporte actualizado. '+p.plan.counts.unchanged+' pedidos sin cambios.'+(portalOk?'':' Consulta pública pendiente de publicar.'));
  }catch(e){
   if(locked&&epoch===sessionEpoch)try{let cref=FB.doc(db,'centers',p.channel);await FB.runTransaction(db,async tx=>{let r=await tx.get(cref);if(r.data()?.importLock?.id===lockId)tx.update(cref,{importLock:FB.deleteField()});});}catch{}
   if(epoch===sessionEpoch){S.busy=false;S.preview=null;importFailure(e);S.view='settings';render();}
