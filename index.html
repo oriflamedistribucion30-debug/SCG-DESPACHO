@@ -1,5 +1,147 @@
 <!doctype html>
-<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#123d37"><title>Centros de Servicios GYE · Oriflame | Consultas v1</title><style>
+<html lang="es"><head><meta charset="utf-8">
+<style id="of-version-style">/* Version notice: isolated from existing UI and application styles. */
+#of-version-notice{position:fixed;z-index:100000;right:16px;bottom:16px;width:min(390px,calc(100% - 32px));box-sizing:border-box;background:#fff;border:1px solid #cfe3db;border-radius:14px;padding:14px;box-shadow:0 8px 32px #153e3029;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#173d33;display:flex;flex-direction:column;gap:10px;line-height:1.4;text-align:left}
+#of-version-notice .ofv-row{display:flex;align-items:center;gap:10px}
+#of-version-notice .ofv-icon{display:grid;place-items:center;flex:none;width:36px;height:36px;background:#e2f3eb;color:#176b5d;border-radius:10px;font-size:24px;font-weight:650}
+#of-version-notice .ofv-copy{display:grid;gap:4px;min-width:0}
+#of-version-notice .ofv-copy strong{display:block;font-size:15px;font-weight:750;color:#183b31;letter-spacing:normal}
+#of-version-notice #of-version-status{font-size:12px;color:#526b62;overflow-wrap:anywhere}
+#of-version-notice #of-version-apply{display:block;width:100%;border:1px solid #176b5d;color:white;background:#176b5d;border-radius:9px;padding:10px 14px;font-size:13px;font-weight:700;line-height:1.3;min-height:44px;cursor:pointer}
+#of-version-notice #of-version-apply:hover{background:#0d5448}
+#of-version-notice #of-version-apply:focus-visible{outline:3px solid #8fceba;outline-offset:2px}
+@media(max-width:560px){#of-version-notice{right:10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));width:calc(100% - 20px);padding:12px}}
+
+#of-version-notice[hidden]{display:none!important}
+#of-version-notice .ofv-actions{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px}
+#of-version-notice #of-version-later{min-height:44px;padding:10px 12px;border:1px solid #d3e2da;border-radius:9px;background:#fff;color:#41645a;font-size:13px;font-weight:650;cursor:pointer}
+#of-version-notice #of-version-later:hover{background:#f0f7f3}
+</style>
+<script id="of-version-control">
+// Independent static version check. Does not access Firebase.
+(function(){
+ 'use strict';
+ const local={"app":"scg","release":202612210002,"version":"2.2"};
+ const PERIOD=300000, MIN_FOCUS=15000, TIMEOUT=8000;
+ const guards=[], operations=new Set();
+ let timer=null,flight=null,lastCheck=0,remote=null,banner=null,status=null,action=null,checkingUI=false,autoTried=false,majorHook=null,majorHandled=false,started=false,snoozeUntil=0;
+ const control={
+  guard(fn){if(typeof fn==='function')guards.push(fn)},
+  watch(p){if(p&&typeof p.then==='function'){const token={};operations.add(token);p.then(()=>operations.delete(token),()=>operations.delete(token))}return p},
+  wrap(fn){return function(...args){return control.watch(fn.apply(this,args))}},
+  major(fn){majorHook=typeof fn==='function'?fn:null},
+  check(){return check(false)}
+ };
+ globalThis.__oriflameReleaseControl=control;
+ const online=()=>navigator.onLine!==false;
+ const visible=()=>document.visibilityState!=='hidden';
+ function isVisible(el){
+  if(!el||el.hidden)return false;
+  const cs=getComputedStyle(el);return cs.display!=='none'&&cs.visibility!=='hidden'&&el.getClientRects().length>0;
+ }
+ function blockReason(){
+  if(operations.size)return 'Hay una operación en curso. Espera que termine.';
+  for(const guard of guards){try{const r=guard();if(r)return typeof r==='string'?r:'Hay una operación en curso. Espera que termine.'}catch{return 'La plataforma aún está preparando sus datos.'}}
+  if(local.app!=='distribucion'){
+   const modals=document.querySelectorAll('dialog[open],[role="dialog"],.modal-bg,.modal-backdrop,.chart-modal-backdrop,.comment-editor-backdrop,.modal.show,#modal');
+   if(Array.from(modals).some(isVisible))return 'Cierra o guarda la operación abierta antes de actualizar.';
+  }
+  const buttons=document.querySelectorAll('button:disabled,input[type="submit"]:disabled,[aria-busy="true"]');
+  if(Array.from(buttons).some(el=>isVisible(el)&&((el.getAttribute('aria-busy')==='true')||/\b(guardando|procesando|confirmando|publicando|sincronizando|cargando|actualizando|aplicando|comprobando|validando|enviando|registrando|liberando|eliminando|verificando)\b/i.test(el.textContent||el.value||''))))return 'Hay una operación en curso. Espera que termine.';
+  return '';
+ }
+ const portalAdmin=()=>local.app==='distribucion'&&isVisible(document.getElementById('adminView'));
+ function pristinePublic(){
+  if(local.app!=='distribucion'||portalAdmin())return false;
+  const code=document.getElementById('code'), result=document.getElementById('results'),empty=document.getElementById('emptyCopy'),notice=document.getElementById('notice');
+  if(!code||!result||code.value.trim()||isVisible(result)||isVisible(empty)||isVisible(notice))return false;
+  const active=document.activeElement;
+  if(active&&active.matches('input,textarea,select,[contenteditable="true"]'))return false;
+  return true;
+ }
+ function targetKey(r){return 'oriflame-release-attempt:'+local.app+':'+r.release}
+ function attempted(r){try{return sessionStorage.getItem(targetKey(r))==='1'}catch{return true}}
+ function remember(r){try{sessionStorage.setItem(targetKey(r),'1');return true}catch{return false}}
+ function navigate(r){
+  const url=new URL(location.href);url.searchParams.set('_ofv',String(r.release));
+  remember(r);location.replace(url.href);
+ }
+ function renderBanner(){
+  if(!remote||!document.body)return;
+  if(Date.now()<snoozeUntil){if(banner)banner.hidden=true;return;}
+  if(!banner){
+   banner=document.createElement('aside');banner.id='of-version-notice';banner.setAttribute('aria-label','Actualización de la plataforma');
+   banner.innerHTML='<div class="ofv-row"><span class="ofv-icon" aria-hidden="true">↻</span><div class="ofv-copy"><strong>Nueva versión disponible</strong><span id="of-version-status" aria-live="polite"></span></div></div><div class="ofv-actions"><button type="button" id="of-version-later">Más tarde</button><button type="button" id="of-version-apply">Actualizar ahora</button></div>';
+   document.body.appendChild(banner);status=banner.querySelector('#of-version-status');action=banner.querySelector('#of-version-apply');
+   action.addEventListener('click',()=>apply(false));
+   banner.querySelector('#of-version-later').addEventListener('click',()=>{snoozeUntil=Date.now()+PERIOD;banner.hidden=true});
+  }
+  banner.hidden=false;
+  const reason=blockReason();
+  status.textContent=reason||('Versión '+remote.version+' disponible. '+(local.app==='distribucion'&&!portalAdmin()?'Consulta o actualiza cuando estés listo.':'Termina y guarda tus cambios antes de actualizar.'));
+  // The button stays clickable: a fresh guard check is performed immediately before any navigation.
+  if(!reason&&!majorHandled&&majorHook){
+   try{majorHandled=majorHook(remote)===true}catch{}
+  }
+ }
+ function apply(automatic){
+  if(!remote||!online()||!visible())return false;
+  const reason=blockReason();
+  if(reason){if(status)status.textContent=reason;return false}
+  if(automatic){
+   // Only an untouched public search can be replaced automatically. Persist attempt per target
+   // so a manifest deployed before the HTML or an old CDN response cannot cause a reload loop.
+   if(Date.now()<snoozeUntil||autoTried||!pristinePublic()||attempted(remote))return false;
+   autoTried=true;if(!remember(remote))return false;
+  }else if(local.app!=='distribucion'||portalAdmin()){
+   if(!window.confirm('¿Terminaste de guardar tus cambios? La página se actualizará a la versión '+remote.version+'.'))return false;
+   if(blockReason()){renderBanner();return false}
+  }else if(!pristinePublic()){
+   if(!window.confirm('Se actualizará la página y tendrás que volver a consultar tu código. ¿Continuar?'))return false;
+   if(blockReason()){renderBanner();return false}
+  }
+  navigate(remote);return true;
+ }
+ function schedule(){
+  if(timer!==null){clearTimeout(timer);timer=null}
+  if(started&&visible()&&online()&&/^https?:$/.test(location.protocol))timer=setTimeout(()=>{void check(false)},PERIOD);
+ }
+ async function check(focus){
+  if(!started||!visible()||!online()||!/^https?:$/.test(location.protocol)){schedule();return}
+  if(flight)return flight;
+  if(focus&&lastCheck&&Date.now()-lastCheck<MIN_FOCUS){renderBanner();if(remote)apply(true);schedule();return}
+  lastCheck=Date.now();
+  const abort=new AbortController(),deadline=setTimeout(()=>abort.abort(),TIMEOUT);
+  flight=(async()=>{
+   try{
+    const url=new URL('version.json',location.href);url.searchParams.set('_',String(Math.floor(Date.now()/60000)));
+    const response=await fetch(url.href,{method:'GET',cache:'no-store',credentials:'same-origin',redirect:'error',signal:abort.signal});
+    if(!response.ok)return;
+    const v=await response.json();
+    if(!v||v.app!==local.app||!Number.isSafeInteger(v.release)||v.release<=local.release||typeof v.version!=='string'||!v.version.trim()||v.version.length>60)return;
+    if(!remote||v.release>remote.release){remote={app:v.app,release:v.release,version:v.version.trim(),operationalBuild:typeof v.operationalBuild==='string'?v.operationalBuild.slice(0,60):''};autoTried=false;majorHandled=false;snoozeUntil=0}
+    renderBanner();apply(true);
+   }catch(e){/* Missing file, offline, malformed JSON: keep the operational app running. */}
+  })();
+  try{await flight}finally{clearTimeout(deadline);flight=null;schedule()}
+ }
+ function start(){
+  if(started)return;started=true;
+  // Clean the cache-busting query once the requested build really loaded, not while still stale.
+  try{const u=new URL(location.href);if(u.searchParams.get('_ofv')===String(local.release)){u.searchParams.delete('_ofv');history.replaceState(history.state,'',u.href)}}catch{}
+  void check(false);
+ }
+ document.addEventListener('visibilitychange',()=>{if(visible())void check(true);else if(timer!==null){clearTimeout(timer);timer=null}});
+ window.addEventListener('focus',()=>void check(true));
+ window.addEventListener('online',()=>void check(true));
+ window.addEventListener('offline',()=>{if(timer!==null){clearTimeout(timer);timer=null}});
+ // If the published notice arrived while a user was consulting, wait until the public form is clear.
+ document.addEventListener('click',()=>{if(!remote||checkingUI)return;checkingUI=true;setTimeout(()=>{checkingUI=false;renderBanner();apply(true)},350)},true);
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+})();
+
+</script>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#123d37"><title>Centros de Servicios GYE · Oriflame | Consultas v1</title><style>
 :root{font:16px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#172e2b;background:#f4f7f6;--green:#087e6c;--mint:#cceee3;--dark:#183e37;--muted:#657774;--line:#dce6e2;--red:#b34445;--amber:#9b671d;--white:#fff}*{box-sizing:border-box}body{margin:0}button,input,select,textarea{font:inherit}button{cursor:pointer;border:0;background:none;color:inherit}button:disabled{opacity:.48;cursor:not-allowed}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #64c4ae;outline-offset:2px}a{color:var(--green)}.shell{min-height:100vh;display:grid;grid-template-columns:242px minmax(0,1fr)}.sidebar{background:#123d37;color:#fff;padding:24px 16px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:20px}.brand{display:flex;gap:11px;align-items:center;padding:0 7px}.brandmark{width:42px;height:42px;border:1px solid #80c8b5;border-radius:13px;display:grid;place-items:center;font-weight:800;font-size:23px;color:#b8f0db}.brand strong{font-size:17px;display:block;letter-spacing:-.4px}.brand small{color:#b6d6ce;font-size:12px;letter-spacing:2.6px}.sidehead{font-size:11px;letter-spacing:1.2px;color:#b4d2ca;text-transform:uppercase;margin:6px 8px}.nav{display:grid;gap:5px}.nav button{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:9px;text-align:left;color:#d1e5df;font-size:14px}.nav button:hover{background:#20564c}.nav button.active{background:#d9f2e8;color:#145344;font-weight:700}.nav .ico{font-size:18px;min-width:22px;text-align:center}.spacer{flex:1}.foot{font-size:12px;color:#b5d7ce;padding:10px 8px;border-top:1px solid #346057}.main{min-width:0}.topbar{height:73px;background:#fff;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;padding:0 31px;gap:14px;position:sticky;top:0;z-index:10}.topbar .context{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}.topbar strong{color:#1a3a35;font-size:15px}.toolbar{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.mainbody{max-width:1500px;margin:auto;padding:26px 30px 44px}.heading{display:flex;justify-content:space-between;align-items:end;gap:12px;margin-bottom:24px}.eyebrow{font-size:12px;color:#087e6c;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;margin:0 0 4px}h1{font-size:30px;line-height:1.15;letter-spacing:-1.15px;margin:0 0 5px;font-weight:740}h2{font-size:19px;letter-spacing:-.4px;margin:0}h3{font-size:16px;margin:0}p{margin:0}.muted{color:var(--muted);font-size:14px}.small{font-size:12px}.pill{display:inline-flex;align-items:center;gap:5px;border-radius:100px;padding:4px 10px;font-size:12px;white-space:nowrap;font-weight:650;background:#e9efed;color:#506461}.pill.green{background:#dcf4e9;color:#166a54}.pill.red{background:#fce7e5;color:#a1393a}.pill.amber{background:#fff2d6;color:#915f10}.pill.blue{background:#e4edf9;color:#325c91}.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:10px 15px;min-height:42px;border:1px solid var(--line);background:#fff;border-radius:8px;font-weight:650;font-size:14px;white-space:nowrap;text-decoration:none;color:#26463f}.btn:hover{border-color:#8bc5b6;background:#f7fbf9}.btn.primary{background:#087e6c;color:#fff;border-color:#087e6c}.btn.primary:hover{background:#086e5e}.btn.danger{color:#a1393a;border-color:#f0cdcb}.btn.tiny{padding:7px 11px;min-height:33px;font-size:13px}.btn.full{width:100%}.panel{background:#fff;border:1px solid var(--line);border-radius:13px;min-width:0;overflow:hidden}.pad{padding:20px}.panelhead{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin-bottom:20px}.metric{border:1px solid var(--line);border-radius:12px;background:#fff;padding:17px;min-height:120px}.metric .label{display:flex;align-items:center;justify-content:space-between;color:#60716c;font-size:13px;font-weight:600;gap:5px}.metric .num{font-size:33px;letter-spacing:-1.4px;font-weight:760;margin-top:8px;color:#193d34;line-height:1.2}.metric .hint{font-size:12px;color:#71827b;margin-top:6px}.badgeicon{display:grid;place-items:center;width:31px;height:31px;border-radius:8px;background:#e6f4ee;color:#12806c;font-size:16px}.split{display:grid;grid-template-columns:1.4fr 1fr;gap:15px;margin-bottom:18px}.stack{display:grid;gap:16px}.rail{height:10px;background:#e8eeec;border-radius:99px;overflow:hidden;margin:10px 0}.rail i{height:100%;background:#07876f;display:block;border-radius:99px}.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.between{justify-content:space-between}.divider{height:1px;background:var(--line);margin:14px 0}.shelfbar{display:flex;gap:5px;align-items:end;height:90px;margin:18px 0 4px}.shelfbar span{flex:1;min-width:3px;background:#2b9b80;border-radius:3px 3px 0 0}.shelfbar span.empty{background:#e8f0ed}.input,textarea,select{width:100%;border:1px solid #cddbd6;border-radius:8px;padding:11px 12px;background:#fff;color:#193a32;min-height:42px}.filters{display:flex;gap:9px;align-items:center;padding:13px 17px;border-bottom:1px solid var(--line);flex-wrap:wrap}.search{flex:1;min-width:190px;position:relative}.search input{padding-left:34px}.search:before{content:"⌕";position:absolute;left:12px;top:7px;font-size:22px;color:#6f867e}.filters select{width:auto;max-width:100%}.tablewrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px;text-align:left;white-space:nowrap}th{font-weight:650;color:#6b7c76;background:#f7faf8;font-size:12px;padding:10px 15px;text-transform:uppercase;letter-spacing:.3px}td{padding:13px 15px;border-top:1px solid #edf2ef}tr:hover td{background:#f9fcfa}td strong{font-size:14px}.loc{font-weight:750;color:#157a65;letter-spacing:.25px}.name{max-width:300px;overflow:hidden;text-overflow:ellipsis}.empty{text-align:center;padding:38px 15px;color:var(--muted)}.empty h3{margin-bottom:4px;color:#3f5750}.notebox{padding:12px 14px;border:1px solid #edd8ac;background:#fffaec;color:#73521a;border-radius:9px;font-size:13px;margin-bottom:16px}.notebox.safe{background:#e8f7ee;color:#21664f;border-color:#c8e9d9}.channelgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:15px}.channel{padding:21px;display:grid;gap:14px}.channel .top{display:flex;align-items:center;gap:12px}.channel .symbol{width:49px;height:49px;border-radius:13px;background:#def3e9;color:#14856b;display:grid;place-items:center;font-size:24px}.channel .metrics{display:flex;gap:24px}.channel .metrics strong{font-size:25px;display:block}.towergrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:10px;padding:16px}.tower{border:1px solid #dce6e1;border-radius:9px;padding:9px;background:#f9fcfa;display:grid;gap:5px}.tower h3{text-align:center;font-size:13px;margin:2px 0 4px}.slot{display:flex;align-items:center;justify-content:space-between;border:1px solid transparent;border-radius:5px;padding:7px 6px;font-size:11px;font-weight:680;background:#e9efed;color:#62746d;min-height:31px}.slot.available{background:#d4f0e4;color:#17664f}.slot.cancelled{background:#fbe2df;color:#a73a3a}.slot.waiting{background:#fff2cb;color:#8a5a0d}.slot.manual{background:#e2edfa;color:#315e8e}.slot:hover{border-color:#7ea99c}.legend{display:flex;flex-wrap:wrap;gap:9px}.legend span{display:flex;gap:6px;align-items:center;font-size:12px;color:#637570}.dot{width:10px;height:10px;border-radius:3px;background:#ddd}.formgrid{display:grid;gap:12px;grid-template-columns:1fr 1fr}.field{display:grid;gap:5px;color:#415c53;font-weight:600;font-size:13px}label.field small{font-weight:400;color:var(--muted)}textarea{resize:vertical;min-height:120px}.checkbox{display:flex;gap:9px;align-items:start;font-size:14px}.checkbox input{width:18px;height:18px;accent-color:#087e6c;flex:none}.modal{position:fixed;inset:0;background:#09292173;z-index:100;display:grid;place-items:center;padding:16px}.modal[hidden]{display:none}.dialog{background:#fff;border-radius:15px;max-width:680px;width:100%;max-height:94vh;overflow:auto;box-shadow:0 20px 70px #153f2b39}.dialoghead{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:17px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#fff;z-index:2}.dialogbody{padding:20px;display:grid;gap:15px}.x{font-size:22px;padding:3px 8px}.capture{display:grid;place-items:center;gap:8px;border:2px dashed #a3cabe;border-radius:12px;background:#f0faf5;padding:23px;text-align:center;cursor:pointer}.capture input{display:none}.photo{max-height:350px;width:100%;object-fit:contain;background:#eef3f0;border-radius:9px}.photo.big{max-height:72vh}.ordercheck{padding:10px;border:1px solid var(--line);border-radius:8px;display:flex;gap:10px;align-items:center}.ordercheck input{width:18px;height:18px;accent-color:#087e6c}.toast{position:fixed;bottom:22px;right:22px;z-index:200;max-width:90vw;background:#173f35;color:#fff;padding:13px 18px;border-radius:10px;box-shadow:0 10px 25px #0003;font-size:14px}.loading{padding:50px;text-align:center}.mobilecards{display:none}.mobile-nav{display:none}.statusline{display:flex;gap:7px;align-items:center}.online{width:8px;height:8px;border-radius:50%;background:#2caa78}.offline{background:#d4a338}.progress{font-size:13px;color:#61776f}.imgactions{display:flex;gap:10px;flex-wrap:wrap}.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:15px}.tabs button{padding:8px 12px;border:1px solid var(--line);background:#fff;border-radius:7px;font-size:14px}.tabs button.active{background:#e3f4ec;color:#0a755f;border-color:#9bd2bf}.pagination{padding:13px 16px;display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#6b7c76}.statsline{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.statsline>div{padding:12px;border-radius:8px;background:#f2f7f4}.statsline strong{display:block;font-size:23px}.code{font-family:monospace;overflow-wrap:anywhere;padding:10px;background:#edf4f0;border-radius:6px;font-size:13px}.inline-link{font-weight:650;color:#0b7d67;text-decoration:underline;cursor:pointer}.listitem{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.listitem:last-child{border:0}.listitem div{min-width:0}.listitem .muted{text-overflow:ellipsis;overflow:hidden;white-space:nowrap}.hintline{font-size:12px;color:#71827b;margin-top:8px}.logo-text{font-weight:800;letter-spacing:2px;font-size:11px;color:#81938c}.cardorder{border-bottom:1px solid var(--line);padding:13px 15px;display:grid;gap:7px}.cardorder:last-child{border:0}.cardorder .loc{font-size:20px}.cardorder strong{font-size:15px}.cardorder p{overflow-wrap:anywhere}.filelabel{cursor:pointer}.filelabel input{display:none}@media(max-width:1050px){.shell{grid-template-columns:200px minmax(0,1fr)}.sidebar{padding:20px 10px}.mainbody{padding:20px}.topbar{padding:0 20px}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.split{grid-template-columns:1fr}.metric{min-height:100px}}@media(max-width:720px){.shell{display:block}.sidebar{display:none}.topbar{height:auto;min-height:62px;padding:11px 14px;align-items:center}.topbar .context>span:first-child{display:none}.topbar .toolbar{justify-content:flex-end;gap:5px}.topbar .btn{font-size:12px;padding:6px 9px;min-height:32px}.topbar .pill{font-size:10px}.mainbody{padding:19px 13px 96px}.heading{align-items:start;flex-direction:column;margin-bottom:15px}.heading h1{font-size:26px}.cards{gap:8px;margin-bottom:13px}.metric{padding:12px;min-height:97px}.metric .num{font-size:27px}.metric .label{font-size:12px}.metric .hint{font-size:11px}.pad{padding:14px}.panelhead{padding:13px}.split{gap:12px}.tablewrap.mobilehide{display:none}.mobilecards{display:block}.mobile-nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);display:flex;justify-content:space-evenly;padding:7px 5px calc(7px + env(safe-area-inset-bottom));z-index:20}.mobile-nav button{display:grid;justify-items:center;gap:2px;flex:1;font-size:11px;color:#687b73;padding:5px 2px;border-radius:7px}.mobile-nav .ico{font-size:20px}.mobile-nav .active{color:#087e6c;background:#e9f5ef;font-weight:700}.towergrid{grid-template-columns:repeat(auto-fill,minmax(94px,1fr));padding:9px;gap:6px}.tower{padding:6px}.slot{font-size:11px;padding:7px 4px}.formgrid{grid-template-columns:1fr}.statsline{grid-template-columns:repeat(2,1fr)}.dialogbody{padding:14px}.dialoghead{padding:13px}.filters{padding:10px}.search{flex-basis:100%}.channelgrid{grid-template-columns:1fr}.toast{bottom:82px;right:10px}.btn{white-space:normal}.topbar .context{gap:4px}.topbar strong{font-size:13px}.modal{padding:7px}.dialog{max-height:96vh}.channel .metrics{gap:18px}.pagination{gap:8px}.muted{font-size:13px}}
 
 /* Localizador de pedidos: conserva la distribución completa y los estados. */
@@ -623,7 +765,7 @@ function connectionBadge(){let c=connectionInfo();return '<span id="connection-p
 function connectionFoot(){let c=connectionInfo();return '<span class="online '+(c.color==='green'?'':'offline')+'"></span>'+esc(c.text)}
 function paintConnection(){let c=connectionInfo(),p=$('connection-pill'),f=$('connection-foot');if(p){p.className='pill '+c.color;p.textContent=c.text;p.title=c.hint;}if(f){f.innerHTML=connectionFoot();f.title=c.hint;}}
 function resetConnection(){S.cache=false;S.syncCenters='waiting';S.syncOrders='idle';S.centerPending=false;S.orderPending=false;S.centerError='';S.orderError='';}
-function frame(body){let nav=ops()?['towers','history']:['towers','history','dashboard','settings'];let mobile=nav;return '<div class="shell '+(S.sidebarCollapsed?'sidebar-collapsed':'')+'"><aside class="sidebar"><div class="sidebar-top"><div class="brand"><div class="brandmark">O</div><div class="brand-copy"><strong>Centros de Servicios</strong><small>ORIFLAME · GYE</small></div></div><button type="button" id="sidebar-toggle" data-action="toggle-sidebar" class="sidebar-toggle" aria-label="'+(S.sidebarCollapsed?'Expandir menú':'Plegar menú')+'" title="'+(S.sidebarCollapsed?'Expandir menú':'Plegar menú')+'" aria-expanded="'+(!S.sidebarCollapsed)+'">'+sidebarToggleMarkup()+'</button></div><div><div class="sidehead">'+(ops()?'Operación':'Supervisión')+'</div><nav class="nav">'+nav.map(navButton).join('')+'</nav></div><div class="spacer"></div><div class="foot"><div class="statusline" id="connection-foot" title="'+esc(connectionInfo().hint)+'">'+connectionFoot()+'</div><p style="margin-top:7px">'+esc(accountLabel()||'Entorno de prueba')+'</p></div></aside><main class="main"><header class="topbar"><div class="context"><span>Centro de servicios</span><strong>'+esc(chan()?.name||'Centro de Servicios GYE')+'</strong></div><div class="toolbar">'+connectionBadge()+(S.role==='supervisor'?btn(S.mobileOps?'Supervisión':'Operación','toggle-mode','tiny'):'')+(S.mode==='cloud'?btn('Salir','logout','tiny'):'')+'</div></header><div class="mainbody"><div id="draft-notice">'+draftsNotice()+'</div><div id="scgDistNotice">'+scgDistNotice()+'</div>'+body+'</div></main><nav class="mobile-nav">'+mobile.map(navButton).join('')+'</nav></div>'}
+function frame(body){let nav=ops()?['towers','history']:['towers','history','dashboard','settings'];let mobile=nav;return '<div class="shell '+(S.sidebarCollapsed?'sidebar-collapsed':'')+'"><aside class="sidebar"><div class="sidebar-top"><div class="brand"><div class="brandmark">O</div><div class="brand-copy"><strong>Centros de Servicios</strong><small>ORIFLAME · GYE</small></div></div><button type="button" id="sidebar-toggle" data-action="toggle-sidebar" class="sidebar-toggle" aria-label="'+(S.sidebarCollapsed?'Expandir menú':'Plegar menú')+'" title="'+(S.sidebarCollapsed?'Expandir menú':'Plegar menú')+'" aria-expanded="'+(!S.sidebarCollapsed)+'">'+sidebarToggleMarkup()+'</button></div><div><div class="sidehead">'+(ops()?'Operación':'Supervisión')+'</div><nav class="nav">'+nav.map(navButton).join('')+'</nav></div><div class="spacer"></div><div class="foot"><div class="statusline" id="connection-foot" title="'+esc(connectionInfo().hint)+'">'+connectionFoot()+'</div><p style="margin-top:7px">'+esc(accountLabel()||'Entorno de prueba')+'</p></div></aside><main class="main"><header class="topbar"><div class="context"><span>Centro de servicios</span><strong>'+esc(chan()?.name||'Centro de Servicios GYE')+'</strong></div><div class="toolbar">'+connectionBadge()+(S.role==='supervisor'?btn(S.mobileOps?'Supervisión':'Operación','toggle-mode','tiny'):'')+(S.mode==='cloud'?btn('Salir','logout','tiny'):'')+'</div></header><div class="mainbody"><div id="draft-notice">'+draftsNotice()+'</div>'+body+'</div></main><nav class="mobile-nav">'+mobile.map(navButton).join('')+'</nav></div>'}
 function render(){
  if(S.mode==='loading'){ $('app').innerHTML='<div class="login-wrap"><div class="panel pad stack"><div class="brand" style="color:#1b5144"><div class="brandmark" style="background:#123d37">O</div><div><strong>Centros de Servicios GYE</strong><small style="color:#4b7f70">ORIFLAME</small></div></div><h2>Conectando…</h2><p class="muted">Verificando el acceso.</p></div></div>';return;}
  if(S.mode==='login'){ $('app').innerHTML='<div class="login-wrap"><div class="panel pad stack"><div class="brand" style="color:#1b5144"><div class="brandmark" style="background:#123d37">O</div><div><strong>Centros de Servicios GYE</strong><small style="color:#4b7f70">ORIFLAME</small></div></div><h1>Iniciar sesión</h1><label class="field">Usuario<input id="loginUser" class="input" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Tu usuario"></label><label class="field">Contraseña<input id="loginPass" class="input" type="password" autocomplete="current-password" placeholder="Tu contraseña"></label>'+btn('Ingresar','login','primary full',FB?'':'disabled')+(!FB?btn('Reintentar conexión','retry-connect','full'):'')+'<p id="loginMessage" class="small '+(S.loginMessage?'error-text':'muted')+'" role="status">'+esc(S.loginMessage||'')+'</p></div></div>';return;}
@@ -703,7 +845,7 @@ async function changePassword(){if(S.mode!=='cloud'||!auth?.currentUser)return;l
 
 function centerSettings(){let centers=S.channels.length?S.channels:[];return '<div class="panel pad stack"><div class="row between"><h2>Centro y ubicaciones</h2>'+(!centers.length?btn('Configurar centro GYE','new-channel','primary'):'')+'</div>'+(centers.length?centers.map(c=>'<div class="listitem"><div><strong>'+esc(c.name)+'</strong><p class="muted">Centro '+esc(c.id)+' · '+c.towers+' torres · '+c.levels+' niveles base</p><span class="pill '+(c.enabled?'green':'red')+'">'+(c.enabled?'Habilitado':'Deshabilitado')+'</span></div><div class="row">'+(c.enabled&&c.id!==S.channel?btn('Seleccionar','settings-center','tiny','data-id="'+esc(c.id)+'"'):'')+btn('Editar','edit-channel','tiny','data-id="'+esc(c.id)+'"')+'</div></div>').join(''):'<p class="muted">Configura el centro 12 para iniciar la operación.</p>')+'</div>'}
 
-function settingsView(){let usage=S.channels.reduce((n,c)=>n+(c.usedBytes||0),0),count=S.channels.reduce((n,c)=>n+(c.evidenceCount||0),0),cap=1073741824*.8,pct=Math.min(100,usage/cap*100),avg=count?usage/count:0,months=avg?Math.max(0,(cap-usage)/(800*avg)):null;return heading('Configuración','')+'<div id="settings-import">'+importPanel()+'</div><div class="panel pad stack" style="margin-top:16px"><h2>Consulta pública de pedidos</h2><p id="scgPublicStatus" class="muted" role="status">'+esc(scgPublicStatus||'Se publica automáticamente después de cada carga y entrega.')+'</p>'+btn('Publicar / verificar consulta','scg-public-publish','primary',S.busy?'disabled':'')+scgPubInvalidHTML()+'<p class="muted small" id="scgDistStatus" role="status">'+esc(scgDistStatus||'Distribución: se activa al confirmar una carga o entrega.')+'</p></div><div id="settings-users" style="margin-top:16px">'+usersPanel()+'</div>'+centerSettings()+'<div class="panel pad stack" style="margin-top:16px"><h2>Almacenamiento de evidencias</h2><div class="row between"><span class="muted">Fotografías guardadas</span><strong>'+num(count)+'</strong></div><div class="row between"><span class="muted">Tamaño acumulado de fotos</span><strong>'+MB(usage)+'</strong></div><div class="row between"><span class="muted">Peso promedio por evidencia</span><strong>'+(count?KB(avg):'—')+'</strong></div><div class="rail"><i style="width:'+pct+'%"></i></div><span class="muted">'+pct.toFixed(2)+'% de la reserva indicativa de 819 MiB para imágenes. No incluye documentos, índices ni otros usos del proyecto.</span>'+(months!==null?'<div class="row between"><span class="muted">Reserva restante a 800 evidencias/mes</span><strong>≈ '+months.toFixed(1)+' meses</strong></div>':'')+(pct>=85?'<div class="notebox">Alerta crítica: revisa la cuota real y realiza un respaldo. No se eliminará ninguna evidencia.</div>':pct>=75?'<div class="notebox">Alerta preventiva: realiza un respaldo y verifica el almacenamiento real.</div>':pct>=60?'<div class="notebox">Reserva de fotografías en seguimiento.</div>':'')+btn('Exportar evidencias','backup','full')+'</div>'}
+function settingsView(){let usage=S.channels.reduce((n,c)=>n+(c.usedBytes||0),0),count=S.channels.reduce((n,c)=>n+(c.evidenceCount||0),0),cap=1073741824*.8,pct=Math.min(100,usage/cap*100),avg=count?usage/count:0,months=avg?Math.max(0,(cap-usage)/(800*avg)):null;return heading('Configuración','')+'<div id="settings-import">'+importPanel()+'</div><div class="panel pad stack" style="margin-top:16px"><h2>Consulta pública de pedidos</h2><p id="scgPublicStatus" class="muted" role="status">'+esc(scgPublicStatus||'Se publica automáticamente después de cada carga y entrega.')+'</p>'+btn('Publicar / verificar consulta','scg-public-publish','primary',S.busy?'disabled':'')+scgPubInvalidHTML()+'</div><div id="scgDistNotice">'+scgDistNotice()+'</div><div id="settings-users" style="margin-top:16px">'+usersPanel()+'</div>'+centerSettings()+'<div class="panel pad stack" style="margin-top:16px"><h2>Almacenamiento de evidencias</h2><div class="row between"><span class="muted">Fotografías guardadas</span><strong>'+num(count)+'</strong></div><div class="row between"><span class="muted">Tamaño acumulado de fotos</span><strong>'+MB(usage)+'</strong></div><div class="row between"><span class="muted">Peso promedio por evidencia</span><strong>'+(count?KB(avg):'—')+'</strong></div><div class="rail"><i style="width:'+pct+'%"></i></div><span class="muted">'+pct.toFixed(2)+'% de la reserva indicativa de 819 MiB para imágenes. No incluye documentos, índices ni otros usos del proyecto.</span>'+(months!==null?'<div class="row between"><span class="muted">Reserva restante a 800 evidencias/mes</span><strong>≈ '+months.toFixed(1)+' meses</strong></div>':'')+(pct>=85?'<div class="notebox">Alerta crítica: revisa la cuota real y realiza un respaldo. No se eliminará ninguna evidencia.</div>':pct>=75?'<div class="notebox">Alerta preventiva: realiza un respaldo y verifica el almacenamiento real.</div>':pct>=60?'<div class="notebox">Reserva de fotografías en seguimiento.</div>':'')+btn('Exportar evidencias','backup','full')+'</div>'}
 function draftsView(){return heading('Recuperar entregas','Borradores locales que aún no tienen confirmación de Firebase',btn('Volver a ubicaciones','go-towers'))+'<div class="notebox">No entregues nuevamente un pedido solo por ver un borrador. Revisa si el comprobante ya fue confirmado en el servidor. Los borradores solo se guardan en este dispositivo.</div><div class="panel">'+(S.drafts.length?S.drafts.map(d=>'<div class="listitem" style="padding:15px"><div><strong>'+esc(d.invoices.join(', '))+'</strong><p class="muted">'+fmt(d.createdAt)+' · '+(d.noEvidence?'Sin evidencia':KB(d.blob.size))+' · Centro '+esc(d.channel)+'</p></div><div class="row">'+btn('Reintentar','retry-draft','tiny primary','data-id="'+esc(d.id)+'"')+btn('Descartar','drop-draft','tiny danger','data-id="'+esc(d.id)+'"')+'</div></div>').join(''):empty('Sin pendientes','Las entregas confirmadas permanecen en Histórico.'))+'</div>'}
 function openModal(title,html){modalVersion++;$('modal').hidden=false;$('modal').innerHTML='<section role="dialog" aria-modal="true" class="dialog"><div class="dialoghead"><h2>'+esc(title)+'</h2><button class="x" aria-label="Cerrar" data-action="close">×</button></div><div class="dialogbody">'+html+'</div></section>';}
 function closeModal(){if(S.busy){toast('Espera a que finalice la operación.');return;}modalVersion++;if(photoURL){URL.revokeObjectURL(photoURL);photoURL=null;}$('modal').hidden=true;$('modal').innerHTML='';delivery=null;}
@@ -950,10 +1092,14 @@ let scgDistStatus='',scgDistUid='',scgDistError=false,scgDistTask=null,scgDistRe
 function scgDistPending(){try{return scgDistPendingMemory||localStorage.getItem(SCG_DIST_KEY)==='1'}catch{return scgDistPendingMemory}}
 function scgDistMark(pending){scgDistPendingMemory=pending;try{if(pending)localStorage.setItem(SCG_DIST_KEY,'1');else localStorage.removeItem(SCG_DIST_KEY)}catch{}}
 function scgDistNotice(){
- if(S.mode!=='cloud'||FB?.projectId!=='scg-despacho'||!S.profile?.enabled||!scgDistError)return '';
- return '<div class="notebox draft-notice"><div><strong>Publicación automática · Distribución</strong><div class="small">'+esc(scgDistStatus)+'</div>'+(scgDistUid?'<div class="small" style="overflow-wrap:anywhere;user-select:all">UID para autorizar este equipo: '+esc(scgDistUid)+'</div>':'')+'</div>'+btn('Reintentar publicación','scg-dist-retry','tiny')+'</div>';
+ if(S.mode!=='cloud'||FB?.projectId!=='scg-despacho'||!S.profile?.enabled||!canSuper())return '';
+ const message=scgDistStatus||'Se activa al confirmar una carga o entrega.';
+ const status=scgDistError
+  ?'<div class="notebox"><div class="small" role="status">'+esc(message)+'</div>'+(scgDistUid?'<div class="small" style="margin-top:6px;overflow-wrap:anywhere;user-select:all">UID para autorizar este equipo: '+esc(scgDistUid)+'</div>':'')+'</div>'
+  :'<p class="muted" role="status">'+esc(message)+'</p>';
+ return '<div class="panel pad stack" style="margin-top:16px"><h2>Publicación automática · Distribución</h2>'+status+(scgDistError?btn('Reintentar publicación','scg-dist-retry','tiny',''): '')+'</div>';
 }
-function scgDistPaint(){const el=$('scgDistNotice');if(el)el.innerHTML=scgDistNotice();const status=$('scgDistStatus');if(status)status.textContent=scgDistStatus||'Se activa al confirmar una carga o entrega.'}
+function scgDistPaint(){const el=$('scgDistNotice');if(el)el.innerHTML=scgDistNotice()}
 function scgDistSet(message,error=false,device=''){scgDistStatus=message;scgDistError=error;scgDistUid=device;scgDistPaint()}
 async function scgDistConnect(epoch){
  scgPubCheckSession(epoch);
@@ -1271,4 +1417,14 @@ window.addEventListener('online',paintConnection);window.addEventListener('onlin
 window.addEventListener('storage',e=>{if(e.key===LS&&S.mode==='demo'){try{demo=JSON.parse(e.newValue);syncDemo();render()}catch{}}});
 render();setupCloud(BUNDLED_FIREBASE_CONFIG,false);
 
+
+if(globalThis.__oriflameReleaseControl){
+globalThis.__oriflameReleaseControl.guard(()=>(S.busy||S.mode==='loading'||!!scgDistTask||!!scgPublicTask||!!S.preview));
+try{if(typeof applyImport==="function") applyImport=globalThis.__oriflameReleaseControl.wrap(applyImport);}catch(e){}
+try{if(typeof commitDelivery==="function") commitDelivery=globalThis.__oriflameReleaseControl.wrap(commitDelivery);}catch(e){}
+try{if(typeof commitReleaseWithoutEvidence==="function") commitReleaseWithoutEvidence=globalThis.__oriflameReleaseControl.wrap(commitReleaseWithoutEvidence);}catch(e){}
+try{if(typeof saveNewUser==="function") saveNewUser=globalThis.__oriflameReleaseControl.wrap(saveNewUser);}catch(e){}
+try{if(typeof saveUserEdit==="function") saveUserEdit=globalThis.__oriflameReleaseControl.wrap(saveUserEdit);}catch(e){}
+try{if(typeof saveChannel==="function") saveChannel=globalThis.__oriflameReleaseControl.wrap(saveChannel);}catch(e){}
+}
 </script></body></html>
