@@ -623,7 +623,7 @@ function connectionBadge(){let c=connectionInfo();return '<span id="connection-p
 function connectionFoot(){let c=connectionInfo();return '<span class="online '+(c.color==='green'?'':'offline')+'"></span>'+esc(c.text)}
 function paintConnection(){let c=connectionInfo(),p=$('connection-pill'),f=$('connection-foot');if(p){p.className='pill '+c.color;p.textContent=c.text;p.title=c.hint;}if(f){f.innerHTML=connectionFoot();f.title=c.hint;}}
 function resetConnection(){S.cache=false;S.syncCenters='waiting';S.syncOrders='idle';S.centerPending=false;S.orderPending=false;S.centerError='';S.orderError='';}
-function frame(body){let nav=ops()?['towers','history']:['towers','history','dashboard','settings'];let mobile=nav;return '<div class="shell '+(S.sidebarCollapsed?'sidebar-collapsed':'')+'"><aside class="sidebar"><div class="sidebar-top"><div class="brand"><div class="brandmark">O</div><div class="brand-copy"><strong>Centros de Servicios</strong><small>ORIFLAME · GYE</small></div></div><button type="button" id="sidebar-toggle" data-action="toggle-sidebar" class="sidebar-toggle" aria-label="'+(S.sidebarCollapsed?'Expandir menú':'Plegar menú')+'" title="'+(S.sidebarCollapsed?'Expandir menú':'Plegar menú')+'" aria-expanded="'+(!S.sidebarCollapsed)+'">'+sidebarToggleMarkup()+'</button></div><div><div class="sidehead">'+(ops()?'Operación':'Supervisión')+'</div><nav class="nav">'+nav.map(navButton).join('')+'</nav></div><div class="spacer"></div><div class="foot"><div class="statusline" id="connection-foot" title="'+esc(connectionInfo().hint)+'">'+connectionFoot()+'</div><p style="margin-top:7px">'+esc(accountLabel()||'Entorno de prueba')+'</p></div></aside><main class="main"><header class="topbar"><div class="context"><span>Centro de servicios</span><strong>'+esc(chan()?.name||'Centro de Servicios GYE')+'</strong></div><div class="toolbar">'+connectionBadge()+(S.role==='supervisor'?btn(S.mobileOps?'Supervisión':'Operación','toggle-mode','tiny'):'')+(S.mode==='cloud'?btn('Salir','logout','tiny'):'')+'</div></header><div class="mainbody"><div id="draft-notice">'+draftsNotice()+'</div>'+body+'</div></main><nav class="mobile-nav">'+mobile.map(navButton).join('')+'</nav></div>'}
+function frame(body){let nav=ops()?['towers','history']:['towers','history','dashboard','settings'];let mobile=nav;return '<div class="shell '+(S.sidebarCollapsed?'sidebar-collapsed':'')+'"><aside class="sidebar"><div class="sidebar-top"><div class="brand"><div class="brandmark">O</div><div class="brand-copy"><strong>Centros de Servicios</strong><small>ORIFLAME · GYE</small></div></div><button type="button" id="sidebar-toggle" data-action="toggle-sidebar" class="sidebar-toggle" aria-label="'+(S.sidebarCollapsed?'Expandir menú':'Plegar menú')+'" title="'+(S.sidebarCollapsed?'Expandir menú':'Plegar menú')+'" aria-expanded="'+(!S.sidebarCollapsed)+'">'+sidebarToggleMarkup()+'</button></div><div><div class="sidehead">'+(ops()?'Operación':'Supervisión')+'</div><nav class="nav">'+nav.map(navButton).join('')+'</nav></div><div class="spacer"></div><div class="foot"><div class="statusline" id="connection-foot" title="'+esc(connectionInfo().hint)+'">'+connectionFoot()+'</div><p style="margin-top:7px">'+esc(accountLabel()||'Entorno de prueba')+'</p></div></aside><main class="main"><header class="topbar"><div class="context"><span>Centro de servicios</span><strong>'+esc(chan()?.name||'Centro de Servicios GYE')+'</strong></div><div class="toolbar">'+connectionBadge()+(S.role==='supervisor'?btn(S.mobileOps?'Supervisión':'Operación','toggle-mode','tiny'):'')+(S.mode==='cloud'?btn('Salir','logout','tiny'):'')+'</div></header><div class="mainbody"><div id="draft-notice">'+draftsNotice()+'</div><div id="scgDistNotice">'+scgDistNotice()+'</div>'+body+'</div></main><nav class="mobile-nav">'+mobile.map(navButton).join('')+'</nav></div>'}
 function render(){
  if(S.mode==='loading'){ $('app').innerHTML='<div class="login-wrap"><div class="panel pad stack"><div class="brand" style="color:#1b5144"><div class="brandmark" style="background:#123d37">O</div><div><strong>Centros de Servicios GYE</strong><small style="color:#4b7f70">ORIFLAME</small></div></div><h2>Conectando…</h2><p class="muted">Verificando el acceso.</p></div></div>';return;}
  if(S.mode==='login'){ $('app').innerHTML='<div class="login-wrap"><div class="panel pad stack"><div class="brand" style="color:#1b5144"><div class="brandmark" style="background:#123d37">O</div><div><strong>Centros de Servicios GYE</strong><small style="color:#4b7f70">ORIFLAME</small></div></div><h1>Iniciar sesión</h1><label class="field">Usuario<input id="loginUser" class="input" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Tu usuario"></label><label class="field">Contraseña<input id="loginPass" class="input" type="password" autocomplete="current-password" placeholder="Tu contraseña"></label>'+btn('Ingresar','login','primary full',FB?'':'disabled')+(!FB?btn('Reintentar conexión','retry-connect','full'):'')+'<p id="loginMessage" class="small '+(S.loginMessage?'error-text':'muted')+'" role="status">'+esc(S.loginMessage||'')+'</p></div></div>';return;}
@@ -703,7 +703,7 @@ async function changePassword(){if(S.mode!=='cloud'||!auth?.currentUser)return;l
 
 function centerSettings(){let centers=S.channels.length?S.channels:[];return '<div class="panel pad stack"><div class="row between"><h2>Centro y ubicaciones</h2>'+(!centers.length?btn('Configurar centro GYE','new-channel','primary'):'')+'</div>'+(centers.length?centers.map(c=>'<div class="listitem"><div><strong>'+esc(c.name)+'</strong><p class="muted">Centro '+esc(c.id)+' · '+c.towers+' torres · '+c.levels+' niveles base</p><span class="pill '+(c.enabled?'green':'red')+'">'+(c.enabled?'Habilitado':'Deshabilitado')+'</span></div><div class="row">'+(c.enabled&&c.id!==S.channel?btn('Seleccionar','settings-center','tiny','data-id="'+esc(c.id)+'"'):'')+btn('Editar','edit-channel','tiny','data-id="'+esc(c.id)+'"')+'</div></div>').join(''):'<p class="muted">Configura el centro 12 para iniciar la operación.</p>')+'</div>'}
 
-function settingsView(){let usage=S.channels.reduce((n,c)=>n+(c.usedBytes||0),0),count=S.channels.reduce((n,c)=>n+(c.evidenceCount||0),0),cap=1073741824*.8,pct=Math.min(100,usage/cap*100),avg=count?usage/count:0,months=avg?Math.max(0,(cap-usage)/(800*avg)):null;return heading('Configuración','')+'<div id="settings-import">'+importPanel()+'</div><div class="panel pad stack" style="margin-top:16px"><h2>Consulta pública de pedidos</h2><p id="scgPublicStatus" class="muted" role="status">'+esc(scgPublicStatus||'Se publica automáticamente después de cada carga y entrega.')+'</p>'+btn('Publicar / verificar consulta','scg-public-publish','primary',S.busy?'disabled':'')+scgPubInvalidHTML()+'</div><div id="settings-users" style="margin-top:16px">'+usersPanel()+'</div>'+centerSettings()+'<div class="panel pad stack" style="margin-top:16px"><h2>Almacenamiento de evidencias</h2><div class="row between"><span class="muted">Fotografías guardadas</span><strong>'+num(count)+'</strong></div><div class="row between"><span class="muted">Tamaño acumulado de fotos</span><strong>'+MB(usage)+'</strong></div><div class="row between"><span class="muted">Peso promedio por evidencia</span><strong>'+(count?KB(avg):'—')+'</strong></div><div class="rail"><i style="width:'+pct+'%"></i></div><span class="muted">'+pct.toFixed(2)+'% de la reserva indicativa de 819 MiB para imágenes. No incluye documentos, índices ni otros usos del proyecto.</span>'+(months!==null?'<div class="row between"><span class="muted">Reserva restante a 800 evidencias/mes</span><strong>≈ '+months.toFixed(1)+' meses</strong></div>':'')+(pct>=85?'<div class="notebox">Alerta crítica: revisa la cuota real y realiza un respaldo. No se eliminará ninguna evidencia.</div>':pct>=75?'<div class="notebox">Alerta preventiva: realiza un respaldo y verifica el almacenamiento real.</div>':pct>=60?'<div class="notebox">Reserva de fotografías en seguimiento.</div>':'')+btn('Exportar evidencias','backup','full')+'</div>'}
+function settingsView(){let usage=S.channels.reduce((n,c)=>n+(c.usedBytes||0),0),count=S.channels.reduce((n,c)=>n+(c.evidenceCount||0),0),cap=1073741824*.8,pct=Math.min(100,usage/cap*100),avg=count?usage/count:0,months=avg?Math.max(0,(cap-usage)/(800*avg)):null;return heading('Configuración','')+'<div id="settings-import">'+importPanel()+'</div><div class="panel pad stack" style="margin-top:16px"><h2>Consulta pública de pedidos</h2><p id="scgPublicStatus" class="muted" role="status">'+esc(scgPublicStatus||'Se publica automáticamente después de cada carga y entrega.')+'</p>'+btn('Publicar / verificar consulta','scg-public-publish','primary',S.busy?'disabled':'')+scgPubInvalidHTML()+'<p class="muted small" id="scgDistStatus" role="status">'+esc(scgDistStatus||'Distribución: se activa al confirmar una carga o entrega.')+'</p></div><div id="settings-users" style="margin-top:16px">'+usersPanel()+'</div>'+centerSettings()+'<div class="panel pad stack" style="margin-top:16px"><h2>Almacenamiento de evidencias</h2><div class="row between"><span class="muted">Fotografías guardadas</span><strong>'+num(count)+'</strong></div><div class="row between"><span class="muted">Tamaño acumulado de fotos</span><strong>'+MB(usage)+'</strong></div><div class="row between"><span class="muted">Peso promedio por evidencia</span><strong>'+(count?KB(avg):'—')+'</strong></div><div class="rail"><i style="width:'+pct+'%"></i></div><span class="muted">'+pct.toFixed(2)+'% de la reserva indicativa de 819 MiB para imágenes. No incluye documentos, índices ni otros usos del proyecto.</span>'+(months!==null?'<div class="row between"><span class="muted">Reserva restante a 800 evidencias/mes</span><strong>≈ '+months.toFixed(1)+' meses</strong></div>':'')+(pct>=85?'<div class="notebox">Alerta crítica: revisa la cuota real y realiza un respaldo. No se eliminará ninguna evidencia.</div>':pct>=75?'<div class="notebox">Alerta preventiva: realiza un respaldo y verifica el almacenamiento real.</div>':pct>=60?'<div class="notebox">Reserva de fotografías en seguimiento.</div>':'')+btn('Exportar evidencias','backup','full')+'</div>'}
 function draftsView(){return heading('Recuperar entregas','Borradores locales que aún no tienen confirmación de Firebase',btn('Volver a ubicaciones','go-towers'))+'<div class="notebox">No entregues nuevamente un pedido solo por ver un borrador. Revisa si el comprobante ya fue confirmado en el servidor. Los borradores solo se guardan en este dispositivo.</div><div class="panel">'+(S.drafts.length?S.drafts.map(d=>'<div class="listitem" style="padding:15px"><div><strong>'+esc(d.invoices.join(', '))+'</strong><p class="muted">'+fmt(d.createdAt)+' · '+(d.noEvidence?'Sin evidencia':KB(d.blob.size))+' · Centro '+esc(d.channel)+'</p></div><div class="row">'+btn('Reintentar','retry-draft','tiny primary','data-id="'+esc(d.id)+'"')+btn('Descartar','drop-draft','tiny danger','data-id="'+esc(d.id)+'"')+'</div></div>').join(''):empty('Sin pendientes','Las entregas confirmadas permanecen en Histórico.'))+'</div>'}
 function openModal(title,html){modalVersion++;$('modal').hidden=false;$('modal').innerHTML='<section role="dialog" aria-modal="true" class="dialog"><div class="dialoghead"><h2>'+esc(title)+'</h2><button class="x" aria-label="Cerrar" data-action="close">×</button></div><div class="dialogbody">'+html+'</div></section>';}
 function closeModal(){if(S.busy){toast('Espera a que finalice la operación.');return;}modalVersion++;if(photoURL){URL.revokeObjectURL(photoURL);photoURL=null;}$('modal').hidden=true;$('modal').innerHTML='';delivery=null;}
@@ -793,7 +793,7 @@ async function setupCloud(config,trusted){let attempt=++connectAttempt;S.mode='l
  S.mode='loading';render();
  try{
   let rr=await fs.getDocFromServer(fs.doc(db,'users',u.uid));if(epoch!==sessionEpoch||attempt!==connectAttempt)return;if(!rr.exists()||!['supervisor','operator'].includes(rr.data().role)||rr.data().enabled!==true)throw Error('Este usuario no tiene acceso habilitado. Contacta a Supervisión.');
-  S.mode='cloud';S.profile=rr.data();S.role=S.profile.role;S.view='towers';S.mobileOps=false;resetConnection();S.channel='';render();
+  S.mode='cloud';S.profile=rr.data();S.role=S.profile.role;S.view='towers';S.mobileOps=false;resetConnection();S.channel='';render();if(scgDistPending())void scgDistRetry();
   unsubProfile=fs.onSnapshot(fs.doc(db,'users',u.uid),snap=>{if(epoch!==sessionEpoch||attempt!==connectAttempt||snap.metadata.fromCache)return;let p=snap.data();if(!p||!p.enabled||!['supervisor','operator'].includes(p.role)){clearEvidenceCache();S.profile=null;S.busy=false;closeModal();S.loginMessage='Tu acceso fue deshabilitado. Contacta a Supervisión.';au.signOut(auth).catch(()=>{});return;}let changedRole=S.role!==p.role;S.profile=p;S.role=p.role;if(changedRole){clearEvidenceCache();historyMemo.clear();S.mobileOps=false;S.users=null;S.usersLoading=false;S.usersError='';if(!canSuper()&&['settings','dashboard'].includes(S.view))S.view='towers';if(!canSuper()&&!$('modal').hidden){S.busy=false;closeModal();}render();}},()=>{});
   unsubCenters=fs.onSnapshot(fs.collection(db,'centers'),{includeMetadataChanges:true},snap=>{
    if(epoch!==sessionEpoch||attempt!==connectAttempt)return;
@@ -942,14 +942,147 @@ async function scgPubIncrement(event){
  if(fallback)return scgPubFull(false);
  scgPubSetStatus('Consulta pública actualizada.');return {ok:true}
 }
+// Distribución: replicated reduced SCG index. No reads of orders or evidence here.
+const SCG_DIST_CONFIG={apiKey:'AIzaSyDczABAPZMgxEothKSfeXMBPbQ9IkmVwQo',authDomain:'distribucion-b0ee1.firebaseapp.com',projectId:'distribucion-b0ee1',storageBucket:'distribucion-b0ee1.firebasestorage.app',messagingSenderId:'778400383934',appId:'1:778400383934:web:9192b990afcb338ba06fef'};
+const SCG_DIST_APP='distribucion-emisor-scg-v1',SCG_DIST_KEY='scg-distribucion-pendiente-v1',SCG_DIST_BATCH=350;
+let scgDistStatus='',scgDistUid='',scgDistError=false,scgDistTask=null,scgDistRequested=false,scgDistPendingMemory=false;
+function scgDistPending(){try{return scgDistPendingMemory||localStorage.getItem(SCG_DIST_KEY)==='1'}catch{return scgDistPendingMemory}}
+function scgDistMark(pending){scgDistPendingMemory=pending;try{if(pending)localStorage.setItem(SCG_DIST_KEY,'1');else localStorage.removeItem(SCG_DIST_KEY)}catch{}}
+function scgDistNotice(){
+ if(S.mode!=='cloud'||FB?.projectId!=='scg-despacho'||!S.profile?.enabled||!scgDistError)return '';
+ return '<div class="notebox draft-notice"><div><strong>Publicación automática · Distribución</strong><div class="small">'+esc(scgDistStatus)+'</div>'+(scgDistUid?'<div class="small" style="overflow-wrap:anywhere;user-select:all">UID para autorizar este equipo: '+esc(scgDistUid)+'</div>':'')+'</div>'+btn('Reintentar publicación','scg-dist-retry','tiny')+'</div>';
+}
+function scgDistPaint(){const el=$('scgDistNotice');if(el)el.innerHTML=scgDistNotice();const status=$('scgDistStatus');if(status)status.textContent=scgDistStatus||'Se activa al confirmar una carga o entrega.'}
+function scgDistSet(message,error=false,device=''){scgDistStatus=message;scgDistError=error;scgDistUid=device;scgDistPaint()}
+async function scgDistConnect(epoch){
+ scgPubCheckSession(epoch);
+ const sdk=FB.appSdk,au=FB.authSdk;
+ const app=sdk.getApps().find(a=>a.name===SCG_DIST_APP)||sdk.initializeApp(SCG_DIST_CONFIG,SCG_DIST_APP);
+ const a=au.getAuth(app);
+ await au.setPersistence(a,au.browserLocalPersistence);
+ await a.authStateReady();
+ if(!a.currentUser)await au.signInAnonymously(a);
+ scgPubCheckSession(epoch);scgDistUid=a.currentUser.uid;
+ return FB.getFirestore(app);
+}
+function scgDistFlags(counts){
+ const flags=Object.create(null),keys=Object.keys(counts||{});
+ if(keys.length>SCG_PUBLIC_MAX)throw Error('Límite preventivo de socios SCG superado.');
+ for(const code of keys){
+  const v=counts[code];
+  if(scgPubCode(code)!==code||!Number.isSafeInteger(v?.a)||!Number.isSafeInteger(v?.w)||v.a<0||v.w<0||!(v.a||v.w))throw Error('Índice SCG no compatible.');
+  flags[code]=(v.a>0?1:0)|(v.w>0?2:0);
+ }
+ return flags;
+}
+function scgDistPlan(oldFlags,newFlags){
+ const result=[];
+ for(const code of Object.keys(oldFlags))if(!Object.hasOwn(newFlags,code))result.push([code,0]);
+ for(const [code,flags] of Object.entries(newFlags))if(oldFlags[code]!==flags)result.push([code,flags]);
+ return result;
+}
+async function scgDistSnapshot(epoch){
+ const refs=scgPubRefs();
+ const [c,m,p]=await Promise.all([FB.getDocFromServer(refs.center),FB.getDocFromServer(refs.meta),FB.getDocFromServer(refs.private)]);
+ scgPubCheckSession(epoch);
+ const marker=scgPubMarker(c.data()),meta=m.data(),priv=p.data();
+ if(!meta||!priv||meta.ready!==true||meta.job||!scgPubSame(meta,marker)||!scgPubSame(priv,marker)||priv.generation!==meta.generation||!Number.isSafeInteger(meta.generation)||meta.generation<1)throw Error('El índice SCG aún no está confirmado. Reintenta después de la carga o entrega.');
+ const flags=scgDistFlags(priv.counts);
+ if(Object.keys(flags).length!==meta.members)throw Error('El índice SCG no coincide con su confirmación.');
+ return {sourceGeneration:meta.generation,flags};
+}
+async function scgDistPublish(epoch){
+ const d=await scgDistConnect(epoch),snap=await scgDistSnapshot(epoch),source=snap.sourceGeneration,future=snap.flags;
+ const cfg=FB.doc(d,'portal_config','public'),state=FB.doc(d,'portal_scg_push','current'),report=FB.doc(d,'portal_push_state','scg');
+ const member=code=>FB.doc(d,'portal_scg',code);
+ let reads=0,writes=0,packets=0;
+ const versionOf=c=>Number(c?.scgGeneration||0);
+ const stateValid=(s,c)=>!!s&&Number.isSafeInteger(s.sourceGeneration)&&s.configGeneration===versionOf(c)&&typeof s.complete==='boolean'&&s.flags&&typeof s.flags==='object'&&!Array.isArray(s.flags);
+ // Initial or manual-repair reconciliation: list only the already reduced destination index.
+ // Every ordinary delivery/load compares this compact manifest (two documents), not the collection.
+ for(let attempt=0;attempt<6;attempt++){
+  scgPubCheckSession(epoch);
+  const [cfg0,state0]=await Promise.all([FB.getDocFromServer(cfg),FB.getDocFromServer(state)]);reads+=2;
+  if(!cfg0.exists())throw Error('Falta la configuración pública de Distribución.');
+  const c=cfg0.data(),s=state0.data(),generation=versionOf(c),valid=stateValid(s,c);
+  if(Number(s?.sourceGeneration||0)>source)return {reads,writes,obsolete:true};
+  if(valid&&s.sourceGeneration===source&&s.complete&&c.scgMode==='mirror-device-v1'&&c.scgReady===true)return {reads,writes};
+  let published;
+  if(valid)published={...s.flags};
+  else{
+   const existing=await FB.getDocsFromServer(FB.query(FB.collection(d,'portal_scg'),FB.limit(SCG_PUBLIC_MAX+1)));reads+=Math.max(1,existing.size);
+   if(existing.size>SCG_PUBLIC_MAX)throw Error('Límite preventivo del índice de Distribución superado.');
+   published=Object.create(null);
+   for(const row of existing.docs){const v=row.data();published[row.id]=(v.available===true?1:0)|(v.waiting===true?2:0)}
+  }
+  const plans=scgDistPlan(published,future);
+  // No additional source reads during normal operation. Every destination chunk uses a
+  // generation guard; a newer confirmed source or manual repair wins, never an older snapshot.
+  const items=plans.slice(0,SCG_DIST_BATCH),complete=items.length===plans.length;
+  const next={...published};
+  for(const [code,value] of items){if(value)next[code]=value;else delete next[code]}
+  let committed=false,obsolete=false;
+  await FB.runTransaction(d,async tx=>{
+   committed=false;obsolete=false;scgPubCheckSession(epoch);
+   const [current,prior]=await Promise.all([tx.get(cfg),tx.get(state)]);reads+=2;
+   const cp=current.data(),sp=prior.data();
+   if(Number(sp?.sourceGeneration||0)>source){obsolete=true;return}
+   if(!current.exists()||versionOf(cp)!==generation||Number(sp?.sourceGeneration||0)!==Number(s?.sourceGeneration||0))return;
+   for(const [code,flags] of items){if(flags)tx.set(member(code),{available:!!(flags&1),waiting:!!(flags&2),updatedAt:FB.serverTimestamp()});else tx.delete(member(code))}
+   tx.set(state,{sourceGeneration:source,configGeneration:generation+1,complete,flags:next,updatedAt:FB.serverTimestamp()});
+   tx.update(cfg,{scgMode:'mirror-device-v1',scgReady:complete,scgGeneration:generation+1,...(complete?{scgSyncAt:FB.serverTimestamp()}:{})});
+   if(complete)tx.set(report,{lastSuccess:FB.serverTimestamp(),packets:packets+1,members:writes+items.length,complete:true});
+   committed=true;
+  });
+  if(obsolete)return {reads,writes,obsolete:true};
+  if(!committed)continue;
+  writes+=items.length;packets++;
+  if(complete)return {reads,writes};
+  // A confirmed chunk does not consume a contention-attempt allowance.
+  attempt=-1;
+ }
+ throw Error('Otra sesión está publicando SCG. Reintenta la publicación confirmada.');
+}
+function scgDistQueue(){
+ scgDistRequested=true;scgDistMark(true);
+ if(scgDistTask)return scgDistTask;
+ const epoch=sessionEpoch;
+ scgDistTask=(async()=>{
+  let last=null;
+  while(scgDistRequested){
+   scgDistRequested=false;
+   try{
+    scgDistSet('Publicando cambios confirmados…');
+    last=await scgDistPublish(epoch);
+    if(!scgDistRequested){scgDistMark(false);scgDistSet(last.obsolete?'Distribución ya recibió una publicación más reciente.':'Distribución actualizada · '+num(last.writes)+' escrituras de socios · '+num(last.reads)+' lecturas de publicación.')}
+   }catch(e){
+    scgDistMark(true);
+    if(epoch===sessionEpoch){
+     const device=scgDistUid;
+     scgDistSet(e?.code==='permission-denied'&&device?'La operación SCG está confirmada. Distribución pendiente: autoriza este equipo y pulsa reintentar.':'La operación SCG está confirmada. Publicación pendiente: '+(e?.message||'Error de conexión.'),true,e?.code==='permission-denied'?device:'');
+    }
+    if(!scgDistRequested)break;
+   }
+  }
+  return last;
+ })().finally(()=>{scgDistTask=null;if(scgDistRequested&&S.mode==='cloud'&&S.profile?.enabled)void scgDistQueue()});
+ return scgDistTask;
+}
+async function scgDistRetry(){
+ if(S.mode!=='cloud'||FB?.projectId!=='scg-despacho'||!S.profile?.enabled)return;
+ if(scgDistTask)return scgDistTask;
+ return scgPubSafe({channel:SCG_PUBLIC_CENTER});
+}
+
 // Await publication after confirmed business operation; failure never invalidates a saved photo/report.
 async function scgPubSafe({event=null,force=false,channel=SCG_PUBLIC_CENTER}={}){
  if(S.mode!=='cloud'||channel!==SCG_PUBLIC_CENTER)return true;
+ scgDistMark(true);
  try{
   if(scgPublicTask){try{await scgPublicTask}catch{}}
   const task=event?scgPubIncrement(event):scgPubFull(force);scgPublicTask=task;
-  try{await task;return true}finally{if(scgPublicTask===task)scgPublicTask=null}
- }catch(e){console.warn('Consulta pública SCG pendiente',e?.code||e?.message);scgPubSetStatus('Consulta pública pendiente: '+(e?.message||'No se confirmó.'));return false}
+  try{await task;void scgDistQueue();return true}finally{if(scgPublicTask===task)scgPublicTask=null}
+ }catch(e){console.warn('Consulta pública SCG pendiente',e?.code||e?.message);scgPubSetStatus('Consulta pública pendiente: '+(e?.message||'No se confirmó.'));scgDistSet('La operación original está confirmada. Consulta SCG pendiente; reintenta la publicación.',true);return false}
 }
 
 // Keep the confirmed-photo workflow responsive if a public rebuild takes longer.
@@ -1060,14 +1193,14 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-action
  case 'empty-slot':openModal('Ubicación '+id,'<p>No hay pedido registrado en el último reporte. Verifica físicamente antes de usar la ubicación.</p>');break;
  case 'details':details(id);break;case 'deliver':openDelivery(id);break;case 'confirm-delivery':await submitDelivery(false);break;case 'release-no-evidence':await submitDelivery(true);break;case 'evidence':await showEvidence(id);break;
  case 'preview-import':b.disabled=true;try{await importBase()}finally{b.disabled=false}break;case 'apply-import':b.disabled=true;try{await applyImport()}finally{b.disabled=false}break;
- case 'scg-public-publish':{if(!canSuper()||S.busy)break;S.busy=true;render();try{let ok=await scgPubSafe({force:true});toast(ok?'Consulta pública confirmada.':'Consulta pública pendiente. Revisa el detalle.');}finally{S.busy=false;render()}break;}case 'daily-refresh':await loadDaily(true);break;case 'clear-history-date':await setHistoryDate('');break;case 'export-history':exportHistory();break;case 'export-daily':exportDaily();break;case 'refresh-history':await loadHistory(false,true);break;case 'more-history':await loadHistory(true);break;case 'exact-history':{let inv=prompt('Número de factura exacto');if(!inv||!/^\d+$/.test(inv.trim()))break;inv=inv.trim();let o=S.mode==='demo'?demo.orders.find(o=>o.channel===S.channel&&o.invoice===inv):(await FB.getDocFromServer(FB.doc(db,'centers',S.channel,'orders',inv))).data();if(!o){toast('Factura no encontrada en este canal');break;}S.histExact=o;details(inv);break}
+ case 'scg-dist-retry':{b.disabled=true;try{await scgDistRetry()}finally{b.disabled=false}break;}case 'scg-public-publish':{if(!canSuper()||S.busy)break;S.busy=true;render();try{let ok=await scgPubSafe({force:true});toast(ok?'Consulta pública confirmada.':'Consulta pública pendiente. Revisa el detalle.');}finally{S.busy=false;render()}break;}case 'daily-refresh':await loadDaily(true);break;case 'clear-history-date':await setHistoryDate('');break;case 'export-history':exportHistory();break;case 'export-daily':exportDaily();break;case 'refresh-history':await loadHistory(false,true);break;case 'more-history':await loadHistory(true);break;case 'exact-history':{let inv=prompt('Número de factura exacto');if(!inv||!/^\d+$/.test(inv.trim()))break;inv=inv.trim();let o=S.mode==='demo'?demo.orders.find(o=>o.channel===S.channel&&o.invoice===inv):(await FB.getDocFromServer(FB.doc(db,'centers',S.channel,'orders',inv))).data();if(!o){toast('Factura no encontrada en este canal');break;}S.histExact=o;details(inv);break}
  case 'retry-draft':{let d=S.drafts.find(x=>x.id===id);if(!d)break;S.busy=true;try{const portalOk=(await commitDelivery(d))!==false;let cleanupFailed=false;try{await idb('drafts','delete',d.key)}catch{cleanupFailed=true}await refreshDrafts();toast(deliverySuccess(d,cleanupFailed,portalOk));}finally{S.busy=false;render()}break}
  case 'drop-draft':{let d=S.drafts.find(x=>x.id===id);if(d&&confirm('¿Descartar este borrador local? No se eliminará ninguna evidencia confirmada.')){await idb('drafts','delete',d.key);await refreshDrafts();toast('Borrador descartado');}break}
  case 'backup':backupModal();break;case 'do-backup':await doBackup();break;
  }
  }catch(e){error(e)}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modal').hidden)closeModal();if(e.key==='Enter'&&e.target.id==='socioSearch'){e.preventDefault();document.querySelector('[data-action=locate-socio]')?.click();}if(e.key==='Enter'&&['loginPass','loginUser'].includes(e.target.id)){e.preventDefault();document.querySelector('[data-action=login]')?.click()}});
-window.addEventListener('online',paintConnection);window.addEventListener('offline',paintConnection);
+window.addEventListener('online',paintConnection);window.addEventListener('online',()=>{if(scgDistPending())void scgDistRetry()});window.addEventListener('offline',paintConnection);
 window.addEventListener('storage',e=>{if(e.key===LS&&S.mode==='demo'){try{demo=JSON.parse(e.newValue);syncDemo();render()}catch{}}});
 render();setupCloud(BUNDLED_FIREBASE_CONFIG,false);
 
