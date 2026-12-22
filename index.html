@@ -21,7 +21,7 @@
 // Independent static version check. Does not access Firebase.
 (function(){
  'use strict';
- const local={"app":"scg","release":202612210002,"version":"2.2"};
+ const local={"app":"scg","release":202612220001,"version":"2.3"};
  const PERIOD=300000, MIN_FOCUS=15000, TIMEOUT=8000;
  const guards=[], operations=new Set();
  let timer=null,flight=null,lastCheck=0,remote=null,banner=null,status=null,action=null,checkingUI=false,autoTried=false,majorHook=null,majorHandled=false,started=false,snoozeUntil=0;
@@ -141,6 +141,93 @@
 })();
 
 </script>
+<script id="of-device-link">
+// An enrollment request never grants publishing permissions. Only the administrator may approve.
+// Poll only the browser's own permission document, only while a request is pending and visible.
+(function(){
+ const permitted=['servientrega','laar','urbano','scg','tg'];
+ const own=(r,c)=>Array.isArray(r?.couriers)&&r.couriers.includes(c);
+ const visible=()=>document.visibilityState!=='hidden'&&navigator.onLine!==false;
+ const getLocal=k=>{try{return localStorage.getItem(k)==='1'}catch{return false}};
+ const setLocal=(k,v)=>{try{if(v)localStorage.setItem(k,'1');else localStorage.removeItem(k)}catch{}};
+ function create(c,opts){
+  if(!permitted.includes(c))throw Error('Canal inválido');
+  const key='of-link-pending-v1:'+c;let memory=false,phase='idle',session=null,task=null,timer=null,attempts=0,failures=0,epoch=0,lastCheck=0;
+  const pending=()=>memory||getLocal(key);
+  const mark=v=>{memory=v;setLocal(key,v)};
+  const stop=()=>{if(timer!==null){clearTimeout(timer);timer=null}};
+  const active=()=>!opts.valid||opts.valid();
+  const later=(delay,fn)=>{stop();if(visible()&&active())timer=setTimeout(()=>{timer=null;void fn()},delay)};
+  function success(){epoch++;stop();phase='idle';session=null;attempts=0;failures=0;mark(false)}
+  async function recover(){
+   if(phase!=='approved'||!pending()||!active()||!visible())return;
+   let ready=false;try{ready=opts.ready()}catch{}
+   if(!ready){later(15000,recover);return}
+   const runEpoch=epoch;phase='recovering';let done=false;
+   try{done=await opts.retry()}catch(e){console.warn('Distribución: recuperación pendiente',e)}
+   if(epoch!==runEpoch)return;
+   if(done){success();return}
+   // Retry lock/network failures only a few times per session, respecting original batch limits.
+   phase='approved';if(++failures<=3)later(120000,recover);
+   else opts.notice('Equipo autorizado. Publicación pendiente; se retomará con la siguiente carga.',session?.uid||'');
+  }
+  function approved(){phase='approved';mark(true);attempts=0;failures=0;opts.notice('Equipo autorizado. Recuperando publicación pendiente…',session?.uid||'');later(1200,recover)}
+  function schedule(){later(attempts<5?120000:300000,poll)}
+  async function poll(){
+   if(phase!=='waiting'||!pending()||!active()||!visible()||task)return;
+   const runEpoch=epoch;lastCheck=Date.now();attempts++;
+   task=(async()=>{try{
+    const ok=own(await session.permission(),c);
+    if(epoch!==runEpoch)return;
+    if(ok)approved();else schedule();
+   }catch(e){if(epoch===runEpoch){console.warn('Comprobación de vinculación',e);schedule()}}})();
+   try{await task}finally{task=null}
+  }
+  async function request(resuming=false){
+   if(!active())return;
+   if(task)return task;
+   if(phase==='waiting'){opts.notice('Solicitud enviada a Administración de Distribución. Se publicará automáticamente al autorizar el equipo.',session?.uid||'');if(Date.now()-lastCheck>=120000)void poll();else if(timer===null)schedule();return}
+   if(phase==='recovering')return;
+   const runEpoch=epoch;
+   task=(async()=>{try{
+    const next=await opts.connect();if(epoch!==runEpoch||!active())return;
+    session=next;const p=await next.permission();if(epoch!==runEpoch||!active())return;
+    lastCheck=Date.now();
+    if(own(p,c)){if(resuming||pending())approved();else opts.notice('El equipo ya tiene autorización para este canal. Revisa el detalle de la publicación pendiente; no se necesita vincular nuevamente.',next.uid);return}
+    // Read once before creating. Rules forbid client overwrite of an existing request.
+    const existing=await next.request(c);
+    if(epoch!==runEpoch||!active())return;
+    if(!existing){try{await next.create(c)}catch(e){if(!await next.request(c))throw e}}
+    if(epoch!==runEpoch||!active())return;
+    mark(true);phase='waiting';attempts=0;
+    opts.notice('Solicitud enviada a Administración de Distribución. Se publicará automáticamente al autorizar el equipo.',next.uid);
+    schedule();
+   }catch(e){if(epoch===runEpoch){console.warn('No se pudo solicitar vinculación',e);opts.notice('Publicación pendiente. No se pudo registrar la solicitud; se intentará en la próxima carga.',session?.uid||'')}}})();
+   try{await task}finally{task=null}
+  }
+  function wake(){
+   if(!visible()||!active())return;
+   if(phase==='waiting'){if(Date.now()-lastCheck>=120000)void poll();else if(timer===null)schedule()}
+   else if(phase==='approved'&&timer===null&&failures<=3)later(1200,recover);
+   else if(phase==='idle'&&pending())void request(true);
+  }
+  document.addEventListener('visibilitychange',()=>{if(visible())wake();else stop()});
+  window.addEventListener('online',wake);window.addEventListener('focus',wake);
+  return {request,success,resume:()=>request(true),pending,waiting:()=>phase==='waiting',wake};
+ }
+ function compat(dest,uid,stamp){
+  const r=c=>dest.collection('portal_link_requests').doc(uid+'_'+c);
+  return {uid,permission:async()=>{const s=await dest.collection('portal_publishers').doc(uid).get({source:'server'});return s.data()},request:async c=>(await r(c).get({source:'server'})).exists,create:c=>r(c).set({uid,courier:c,requestedAt:stamp()})};
+ }
+ function modular(dest,uid,sdk){
+  const r=c=>sdk.doc(dest,'portal_link_requests',uid+'_'+c);
+  return {uid,permission:async()=>{const s=await sdk.getDocFromServer(sdk.doc(dest,'portal_publishers',uid));return s.data()},request:async c=>(await sdk.getDocFromServer(r(c))).exists(),create:c=>sdk.setDoc(r(c),{uid,courier:c,requestedAt:sdk.serverTimestamp()})};
+ }
+ globalThis.OfDeviceLink={create,compat,modular,getLocal,setLocal};
+})();
+
+</script>
+
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#123d37"><title>Centros de Servicios GYE · Oriflame | Consultas v1</title><style>
 :root{font:16px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#172e2b;background:#f4f7f6;--green:#087e6c;--mint:#cceee3;--dark:#183e37;--muted:#657774;--line:#dce6e2;--red:#b34445;--amber:#9b671d;--white:#fff}*{box-sizing:border-box}body{margin:0}button,input,select,textarea{font:inherit}button{cursor:pointer;border:0;background:none;color:inherit}button:disabled{opacity:.48;cursor:not-allowed}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #64c4ae;outline-offset:2px}a{color:var(--green)}.shell{min-height:100vh;display:grid;grid-template-columns:242px minmax(0,1fr)}.sidebar{background:#123d37;color:#fff;padding:24px 16px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:20px}.brand{display:flex;gap:11px;align-items:center;padding:0 7px}.brandmark{width:42px;height:42px;border:1px solid #80c8b5;border-radius:13px;display:grid;place-items:center;font-weight:800;font-size:23px;color:#b8f0db}.brand strong{font-size:17px;display:block;letter-spacing:-.4px}.brand small{color:#b6d6ce;font-size:12px;letter-spacing:2.6px}.sidehead{font-size:11px;letter-spacing:1.2px;color:#b4d2ca;text-transform:uppercase;margin:6px 8px}.nav{display:grid;gap:5px}.nav button{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:9px;text-align:left;color:#d1e5df;font-size:14px}.nav button:hover{background:#20564c}.nav button.active{background:#d9f2e8;color:#145344;font-weight:700}.nav .ico{font-size:18px;min-width:22px;text-align:center}.spacer{flex:1}.foot{font-size:12px;color:#b5d7ce;padding:10px 8px;border-top:1px solid #346057}.main{min-width:0}.topbar{height:73px;background:#fff;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;padding:0 31px;gap:14px;position:sticky;top:0;z-index:10}.topbar .context{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}.topbar strong{color:#1a3a35;font-size:15px}.toolbar{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.mainbody{max-width:1500px;margin:auto;padding:26px 30px 44px}.heading{display:flex;justify-content:space-between;align-items:end;gap:12px;margin-bottom:24px}.eyebrow{font-size:12px;color:#087e6c;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;margin:0 0 4px}h1{font-size:30px;line-height:1.15;letter-spacing:-1.15px;margin:0 0 5px;font-weight:740}h2{font-size:19px;letter-spacing:-.4px;margin:0}h3{font-size:16px;margin:0}p{margin:0}.muted{color:var(--muted);font-size:14px}.small{font-size:12px}.pill{display:inline-flex;align-items:center;gap:5px;border-radius:100px;padding:4px 10px;font-size:12px;white-space:nowrap;font-weight:650;background:#e9efed;color:#506461}.pill.green{background:#dcf4e9;color:#166a54}.pill.red{background:#fce7e5;color:#a1393a}.pill.amber{background:#fff2d6;color:#915f10}.pill.blue{background:#e4edf9;color:#325c91}.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:10px 15px;min-height:42px;border:1px solid var(--line);background:#fff;border-radius:8px;font-weight:650;font-size:14px;white-space:nowrap;text-decoration:none;color:#26463f}.btn:hover{border-color:#8bc5b6;background:#f7fbf9}.btn.primary{background:#087e6c;color:#fff;border-color:#087e6c}.btn.primary:hover{background:#086e5e}.btn.danger{color:#a1393a;border-color:#f0cdcb}.btn.tiny{padding:7px 11px;min-height:33px;font-size:13px}.btn.full{width:100%}.panel{background:#fff;border:1px solid var(--line);border-radius:13px;min-width:0;overflow:hidden}.pad{padding:20px}.panelhead{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin-bottom:20px}.metric{border:1px solid var(--line);border-radius:12px;background:#fff;padding:17px;min-height:120px}.metric .label{display:flex;align-items:center;justify-content:space-between;color:#60716c;font-size:13px;font-weight:600;gap:5px}.metric .num{font-size:33px;letter-spacing:-1.4px;font-weight:760;margin-top:8px;color:#193d34;line-height:1.2}.metric .hint{font-size:12px;color:#71827b;margin-top:6px}.badgeicon{display:grid;place-items:center;width:31px;height:31px;border-radius:8px;background:#e6f4ee;color:#12806c;font-size:16px}.split{display:grid;grid-template-columns:1.4fr 1fr;gap:15px;margin-bottom:18px}.stack{display:grid;gap:16px}.rail{height:10px;background:#e8eeec;border-radius:99px;overflow:hidden;margin:10px 0}.rail i{height:100%;background:#07876f;display:block;border-radius:99px}.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.between{justify-content:space-between}.divider{height:1px;background:var(--line);margin:14px 0}.shelfbar{display:flex;gap:5px;align-items:end;height:90px;margin:18px 0 4px}.shelfbar span{flex:1;min-width:3px;background:#2b9b80;border-radius:3px 3px 0 0}.shelfbar span.empty{background:#e8f0ed}.input,textarea,select{width:100%;border:1px solid #cddbd6;border-radius:8px;padding:11px 12px;background:#fff;color:#193a32;min-height:42px}.filters{display:flex;gap:9px;align-items:center;padding:13px 17px;border-bottom:1px solid var(--line);flex-wrap:wrap}.search{flex:1;min-width:190px;position:relative}.search input{padding-left:34px}.search:before{content:"⌕";position:absolute;left:12px;top:7px;font-size:22px;color:#6f867e}.filters select{width:auto;max-width:100%}.tablewrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px;text-align:left;white-space:nowrap}th{font-weight:650;color:#6b7c76;background:#f7faf8;font-size:12px;padding:10px 15px;text-transform:uppercase;letter-spacing:.3px}td{padding:13px 15px;border-top:1px solid #edf2ef}tr:hover td{background:#f9fcfa}td strong{font-size:14px}.loc{font-weight:750;color:#157a65;letter-spacing:.25px}.name{max-width:300px;overflow:hidden;text-overflow:ellipsis}.empty{text-align:center;padding:38px 15px;color:var(--muted)}.empty h3{margin-bottom:4px;color:#3f5750}.notebox{padding:12px 14px;border:1px solid #edd8ac;background:#fffaec;color:#73521a;border-radius:9px;font-size:13px;margin-bottom:16px}.notebox.safe{background:#e8f7ee;color:#21664f;border-color:#c8e9d9}.channelgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:15px}.channel{padding:21px;display:grid;gap:14px}.channel .top{display:flex;align-items:center;gap:12px}.channel .symbol{width:49px;height:49px;border-radius:13px;background:#def3e9;color:#14856b;display:grid;place-items:center;font-size:24px}.channel .metrics{display:flex;gap:24px}.channel .metrics strong{font-size:25px;display:block}.towergrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:10px;padding:16px}.tower{border:1px solid #dce6e1;border-radius:9px;padding:9px;background:#f9fcfa;display:grid;gap:5px}.tower h3{text-align:center;font-size:13px;margin:2px 0 4px}.slot{display:flex;align-items:center;justify-content:space-between;border:1px solid transparent;border-radius:5px;padding:7px 6px;font-size:11px;font-weight:680;background:#e9efed;color:#62746d;min-height:31px}.slot.available{background:#d4f0e4;color:#17664f}.slot.cancelled{background:#fbe2df;color:#a73a3a}.slot.waiting{background:#fff2cb;color:#8a5a0d}.slot.manual{background:#e2edfa;color:#315e8e}.slot:hover{border-color:#7ea99c}.legend{display:flex;flex-wrap:wrap;gap:9px}.legend span{display:flex;gap:6px;align-items:center;font-size:12px;color:#637570}.dot{width:10px;height:10px;border-radius:3px;background:#ddd}.formgrid{display:grid;gap:12px;grid-template-columns:1fr 1fr}.field{display:grid;gap:5px;color:#415c53;font-weight:600;font-size:13px}label.field small{font-weight:400;color:var(--muted)}textarea{resize:vertical;min-height:120px}.checkbox{display:flex;gap:9px;align-items:start;font-size:14px}.checkbox input{width:18px;height:18px;accent-color:#087e6c;flex:none}.modal{position:fixed;inset:0;background:#09292173;z-index:100;display:grid;place-items:center;padding:16px}.modal[hidden]{display:none}.dialog{background:#fff;border-radius:15px;max-width:680px;width:100%;max-height:94vh;overflow:auto;box-shadow:0 20px 70px #153f2b39}.dialoghead{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:17px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#fff;z-index:2}.dialogbody{padding:20px;display:grid;gap:15px}.x{font-size:22px;padding:3px 8px}.capture{display:grid;place-items:center;gap:8px;border:2px dashed #a3cabe;border-radius:12px;background:#f0faf5;padding:23px;text-align:center;cursor:pointer}.capture input{display:none}.photo{max-height:350px;width:100%;object-fit:contain;background:#eef3f0;border-radius:9px}.photo.big{max-height:72vh}.ordercheck{padding:10px;border:1px solid var(--line);border-radius:8px;display:flex;gap:10px;align-items:center}.ordercheck input{width:18px;height:18px;accent-color:#087e6c}.toast{position:fixed;bottom:22px;right:22px;z-index:200;max-width:90vw;background:#173f35;color:#fff;padding:13px 18px;border-radius:10px;box-shadow:0 10px 25px #0003;font-size:14px}.loading{padding:50px;text-align:center}.mobilecards{display:none}.mobile-nav{display:none}.statusline{display:flex;gap:7px;align-items:center}.online{width:8px;height:8px;border-radius:50%;background:#2caa78}.offline{background:#d4a338}.progress{font-size:13px;color:#61776f}.imgactions{display:flex;gap:10px;flex-wrap:wrap}.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:15px}.tabs button{padding:8px 12px;border:1px solid var(--line);background:#fff;border-radius:7px;font-size:14px}.tabs button.active{background:#e3f4ec;color:#0a755f;border-color:#9bd2bf}.pagination{padding:13px 16px;display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#6b7c76}.statsline{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.statsline>div{padding:12px;border-radius:8px;background:#f2f7f4}.statsline strong{display:block;font-size:23px}.code{font-family:monospace;overflow-wrap:anywhere;padding:10px;background:#edf4f0;border-radius:6px;font-size:13px}.inline-link{font-weight:650;color:#0b7d67;text-decoration:underline;cursor:pointer}.listitem{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.listitem:last-child{border:0}.listitem div{min-width:0}.listitem .muted{text-overflow:ellipsis;overflow:hidden;white-space:nowrap}.hintline{font-size:12px;color:#71827b;margin-top:8px}.logo-text{font-weight:800;letter-spacing:2px;font-size:11px;color:#81938c}.cardorder{border-bottom:1px solid var(--line);padding:13px 15px;display:grid;gap:7px}.cardorder:last-child{border:0}.cardorder .loc{font-size:20px}.cardorder strong{font-size:15px}.cardorder p{overflow-wrap:anywhere}.filelabel{cursor:pointer}.filelabel input{display:none}@media(max-width:1050px){.shell{grid-template-columns:200px minmax(0,1fr)}.sidebar{padding:20px 10px}.mainbody{padding:20px}.topbar{padding:0 20px}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.split{grid-template-columns:1fr}.metric{min-height:100px}}@media(max-width:720px){.shell{display:block}.sidebar{display:none}.topbar{height:auto;min-height:62px;padding:11px 14px;align-items:center}.topbar .context>span:first-child{display:none}.topbar .toolbar{justify-content:flex-end;gap:5px}.topbar .btn{font-size:12px;padding:6px 9px;min-height:32px}.topbar .pill{font-size:10px}.mainbody{padding:19px 13px 96px}.heading{align-items:start;flex-direction:column;margin-bottom:15px}.heading h1{font-size:26px}.cards{gap:8px;margin-bottom:13px}.metric{padding:12px;min-height:97px}.metric .num{font-size:27px}.metric .label{font-size:12px}.metric .hint{font-size:11px}.pad{padding:14px}.panelhead{padding:13px}.split{gap:12px}.tablewrap.mobilehide{display:none}.mobilecards{display:block}.mobile-nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);display:flex;justify-content:space-evenly;padding:7px 5px calc(7px + env(safe-area-inset-bottom));z-index:20}.mobile-nav button{display:grid;justify-items:center;gap:2px;flex:1;font-size:11px;color:#687b73;padding:5px 2px;border-radius:7px}.mobile-nav .ico{font-size:20px}.mobile-nav .active{color:#087e6c;background:#e9f5ef;font-weight:700}.towergrid{grid-template-columns:repeat(auto-fill,minmax(94px,1fr));padding:9px;gap:6px}.tower{padding:6px}.slot{font-size:11px;padding:7px 4px}.formgrid{grid-template-columns:1fr}.statsline{grid-template-columns:repeat(2,1fr)}.dialogbody{padding:14px}.dialoghead{padding:13px}.filters{padding:10px}.search{flex-basis:100%}.channelgrid{grid-template-columns:1fr}.toast{bottom:82px;right:10px}.btn{white-space:normal}.topbar .context{gap:4px}.topbar strong{font-size:13px}.modal{padding:7px}.dialog{max-height:96vh}.channel .metrics{gap:18px}.pagination{gap:8px}.muted{font-size:13px}}
 
@@ -1089,6 +1176,13 @@ async function scgPubIncrement(event){
 const SCG_DIST_CONFIG={apiKey:'AIzaSyDczABAPZMgxEothKSfeXMBPbQ9IkmVwQo',authDomain:'distribucion-b0ee1.firebaseapp.com',projectId:'distribucion-b0ee1',storageBucket:'distribucion-b0ee1.firebasestorage.app',messagingSenderId:'778400383934',appId:'1:778400383934:web:9192b990afcb338ba06fef'};
 const SCG_DIST_APP='distribucion-emisor-scg-v1',SCG_DIST_KEY='scg-distribucion-pendiente-v1',SCG_DIST_BATCH=300,SCG_DIST_MODE='mirror-device-v2',SCG_DIST_LIMIT=4000;
 let scgDistStatus='',scgDistUid='',scgDistError=false,scgDistTask=null,scgDistRequested=false,scgDistPendingMemory=false,scgDistEvent=null,scgDistForce=false,scgDistInitialEpoch=-1;
+const scgLink=OfDeviceLink.create('scg',{
+ connect:async()=>{const d=await scgDistConnect(sessionEpoch);return OfDeviceLink.modular(d,scgDistUid,FB)},
+ valid:()=>S.mode==='cloud'&&FB?.projectId==='scg-despacho'&&!!S.profile?.enabled&&['supervisor','operator'].includes(S.role),
+ ready:()=>!S.busy&&!S.preview&&!scgDistTask&&!scgPublicTask,
+ retry:async()=>{await scgDistQueue();return !scgDistPending()},
+ notice:(message,uid)=>scgDistSet(message,true,uid)
+});
 function scgDistPending(){try{return scgDistPendingMemory||localStorage.getItem(SCG_DIST_KEY)==='1'}catch{return scgDistPendingMemory}}
 function scgDistMark(pending){scgDistPendingMemory=pending;try{if(pending)localStorage.setItem(SCG_DIST_KEY,'1');else localStorage.removeItem(SCG_DIST_KEY)}catch{}}
 function scgDistNotice(){
@@ -1097,7 +1191,7 @@ function scgDistNotice(){
  const status=scgDistError
   ?'<div class="notebox"><div class="small" role="status">'+esc(message)+'</div>'+(scgDistUid?'<div class="small" style="margin-top:6px;overflow-wrap:anywhere;user-select:all">UID para autorizar este equipo: '+esc(scgDistUid)+'</div>':'')+'</div>'
   :'<p class="muted" role="status">'+esc(message)+'</p>';
- return '<div class="panel pad stack" style="margin-top:16px"><h2>Publicación automática · Distribución</h2>'+status+(scgDistError?btn('Reintentar publicación','scg-dist-retry','tiny',''): '')+'</div>';
+ return '<div class="panel pad stack" style="margin-top:16px"><h2>Publicación automática · Distribución</h2>'+status+(scgDistError&&!scgLink.waiting()?btn('Reintentar publicación','scg-dist-retry','tiny',''): '')+'</div>';
 }
 function scgDistPaint(){const el=$('scgDistNotice');if(el)el.innerHTML=scgDistNotice()}
 function scgDistSet(message,error=false,device=''){scgDistStatus=message;scgDistError=error;scgDistUid=device;scgDistPaint()}
@@ -1266,12 +1360,13 @@ function scgDistQueue(event=null,force=false){
    try{
     scgDistSet('Publicando cambios confirmados…');
     last=await scgDistPublish(epoch,next,repair);
-    if(!scgDistRequested){scgDistMark(false);scgDistSet(last.obsolete?'Distribución ya recibió una publicación más reciente.':'Distribución actualizada · '+num(last.writes)+' escrituras de socios · '+num(last.reads)+' lecturas de publicación · '+num(last.sourceReads)+' lecturas SCG.')}
+    if(!scgDistRequested){scgDistMark(false);scgLink.success();scgDistSet(last.obsolete?'Distribución ya recibió una publicación más reciente.':'Distribución actualizada · '+num(last.writes)+' escrituras de socios · '+num(last.reads)+' lecturas de publicación · '+num(last.sourceReads)+' lecturas SCG.')}
    }catch(e){
     scgDistMark(true);
     if(epoch===sessionEpoch){
      const device=scgDistUid;
-     scgDistSet(e?.code==='permission-denied'&&device?'La operación SCG está confirmada. Distribución pendiente: autoriza este equipo y pulsa reintentar.':'La operación SCG está confirmada. Publicación pendiente: '+(e?.message||'Error de conexión.'),true,e?.code==='permission-denied'?device:'');
+     scgDistSet(e?.code==='permission-denied'&&device?'La operación SCG está confirmada. Distribución pendiente: solicitando vinculación a Administración.':'La operación SCG está confirmada. Publicación pendiente: '+(e?.message||'Error de conexión.'),true,e?.code==='permission-denied'?device:'');
+     if(e?.code==='permission-denied'&&device)void scgLink.request();
     }
     if(!scgDistRequested)break;
    }
