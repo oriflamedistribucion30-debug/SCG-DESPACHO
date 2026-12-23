@@ -21,7 +21,7 @@
 // Independent static version check. Does not access Firebase.
 (function(){
  'use strict';
- const local={"app":"scg","release":202612220001,"version":"2.3"};
+ const local={"app":"scg","release":202612220002,"version":"2.4"};
  const PERIOD=300000, MIN_FOCUS=15000, TIMEOUT=8000;
  const guards=[], operations=new Set();
  let timer=null,flight=null,lastCheck=0,remote=null,banner=null,status=null,action=null,checkingUI=false,autoTried=false,majorHook=null,majorHandled=false,started=false,snoozeUntil=0;
@@ -1174,8 +1174,8 @@ async function scgPubIncrement(event){
 }
 // Only a reduced, bounded per-member order projection is published. No evidence or comments.
 const SCG_DIST_CONFIG={apiKey:'AIzaSyDczABAPZMgxEothKSfeXMBPbQ9IkmVwQo',authDomain:'distribucion-b0ee1.firebaseapp.com',projectId:'distribucion-b0ee1',storageBucket:'distribucion-b0ee1.firebasestorage.app',messagingSenderId:'778400383934',appId:'1:778400383934:web:9192b990afcb338ba06fef'};
-const SCG_DIST_APP='distribucion-emisor-scg-v1',SCG_DIST_KEY='scg-distribucion-pendiente-v1',SCG_DIST_BATCH=300,SCG_DIST_MODE='mirror-device-v2',SCG_DIST_LIMIT=4000;
-let scgDistStatus='',scgDistUid='',scgDistError=false,scgDistTask=null,scgDistRequested=false,scgDistPendingMemory=false,scgDistEvent=null,scgDistForce=false,scgDistInitialEpoch=-1;
+const SCG_DIST_APP='distribucion-emisor-scg-v1',SCG_DIST_KEY='scg-distribucion-pendiente-v1',SCG_DIST_CONFIRM_KEY='scg-distribucion-carga-confirmada-v1',SCG_DIST_BATCH=300,SCG_DIST_MODE='mirror-device-v2',SCG_DIST_LIMIT=4000;
+let scgDistStatus='',scgDistUid='',scgDistError=false,scgDistTask=null,scgDistRequested=false,scgDistPendingMemory=false,scgDistEvent=null,scgDistForce=false,scgDistInitialEpoch=-1,scgDistConfirmMemory=false,scgDistRetryTimer=null,scgDistRetryCount=0;
 const scgLink=OfDeviceLink.create('scg',{
  connect:async()=>{const d=await scgDistConnect(sessionEpoch);return OfDeviceLink.modular(d,scgDistUid,FB)},
  valid:()=>S.mode==='cloud'&&FB?.projectId==='scg-despacho'&&!!S.profile?.enabled&&['supervisor','operator'].includes(S.role),
@@ -1185,6 +1185,14 @@ const scgLink=OfDeviceLink.create('scg',{
 });
 function scgDistPending(){try{return scgDistPendingMemory||localStorage.getItem(SCG_DIST_KEY)==='1'}catch{return scgDistPendingMemory}}
 function scgDistMark(pending){scgDistPendingMemory=pending;try{if(pending)localStorage.setItem(SCG_DIST_KEY,'1');else localStorage.removeItem(SCG_DIST_KEY)}catch{}}
+function scgDistNeedsConfirmation(){try{return scgDistConfirmMemory||localStorage.getItem(SCG_DIST_CONFIRM_KEY)==='1'}catch{return scgDistConfirmMemory}}
+function scgDistMarkConfirmation(pending){scgDistConfirmMemory=pending;try{if(pending)localStorage.setItem(SCG_DIST_CONFIRM_KEY,'1');else localStorage.removeItem(SCG_DIST_CONFIRM_KEY)}catch{}}
+function scgDistScheduleRecovery(error,epoch){
+ // Recover transient connection failures after confirmed operations, without polling the origin or retrying quota errors.
+ if(!['unavailable','deadline-exceeded','aborted','network-request-failed'].includes(String(error?.code||'').replace(/^auth\//,''))||scgDistRetryCount>=2||scgDistRetryTimer!==null)return;
+ scgDistRetryCount++;
+ scgDistRetryTimer=setTimeout(()=>{scgDistRetryTimer=null;if(epoch===sessionEpoch&&S.mode==='cloud'&&S.profile?.enabled&&scgDistPending()&&!scgDistTask&&!scgLink.pending()&&navigator.onLine!==false)void scgDistQueue()},scgDistRetryCount*30000);
+}
 function scgDistNotice(){
  if(S.mode!=='cloud'||FB?.projectId!=='scg-despacho'||!S.profile?.enabled||!canSuper())return '';
  const message=scgDistStatus||'Se activa al confirmar una carga o entrega.';
@@ -1238,7 +1246,7 @@ function scgDistAfter(a,b){return !!a&&!!b&&['revision','epoch','evidenceCount']
 function scgDistNextDelivery(old,event,marker){
  return !!old&&!!event&&Array.isArray(event.rows)&&event.rows.length===event.delivered&&event.rows.length>0&&scgPubSame(event,marker)&&old.revision===marker.revision&&old.reportDate===marker.reportDate&&old.epoch===marker.epoch-(event.withoutEvidence?1:0)&&old.evidenceCount===marker.evidenceCount-(event.withoutEvidence?0:1);
 }
-async function scgDistPublish(epoch,event=null,force=false){
+async function scgDistPublish(epoch,event=null,force=false,confirmImport=false){
  const d=await scgDistConnect(epoch),center=scgPubRefs().center;
  const cfg=FB.doc(d,'portal_config','public'),state=FB.doc(d,'portal_scg_push','current'),report=FB.doc(d,'portal_push_state','scg');
  const member=code=>FB.doc(d,'portal_scg',code),versionOf=c=>Number(c?.scgGeneration||0);
@@ -1252,9 +1260,11 @@ async function scgDistPublish(epoch,event=null,force=false){
   const c=c0.data(),s=s0.data(),generation=versionOf(c),marker=scgPubMarker(origin.data());
   const valid=c.scgMode===SCG_DIST_MODE&&s?.version===2&&s.configGeneration===generation&&s.hashes&&typeof s.hashes==='object'&&!Array.isArray(s.hashes)&&s.marker;
   if(valid&&scgDistAfter(s.marker,marker)){if(!s.complete)throw Error('Hay una publicación más reciente pendiente de confirmación.');return {reads,writes,sourceReads,obsolete:true}}
-  if(!force&&valid&&s.complete===true&&c.scgReady===true&&s.period===period&&scgPubSame(s.marker,marker))return {reads,writes,sourceReads};
-  let hashes=valid&&!force?{...s.hashes}:Object.create(null),plan=[],delta=false;
-  if(!force&&valid&&s.complete===true&&c.scgReady===true&&s.period===period&&scgDistNextDelivery(s.marker,event,marker)){
+  const sameReady=valid&&s.complete===true&&c.scgReady===true&&s.period===period&&scgPubSame(s.marker,marker);
+  if(!force&&sameReady&&!confirmImport)return {reads,writes,sourceReads};
+  // A confirmed identical load must refresh the monitor, without reading or writing member documents.
+  let hashes=valid&&!force?{...s.hashes}:Object.create(null),plan=[],delta=!!(!force&&sameReady&&confirmImport);
+  if(!force&&!delta&&valid&&s.complete===true&&c.scgReady===true&&s.period===period&&scgDistNextDelivery(s.marker,event,marker)){
    const code=scgPubCode(event.code);
    if(code){
     const prev=await FB.getDocFromServer(member(code));reads++;
@@ -1318,7 +1328,7 @@ async function scgDistPublish(epoch,event=null,force=false){
   plan.sort((a,b)=>Number(!!a.entries)-Number(!!b.entries));
   const verify=await FB.getDocFromServer(center);sourceReads++;
   if(!scgPubSame(scgPubMarker(verify.data()),marker)){event=null;continue}
-  if(force&&valid&&s.complete===true&&c.scgReady===true&&s.period===period&&scgPubSame(s.marker,marker)&&!plan.length&&JSON.stringify(Object.entries(hashes).sort())===JSON.stringify(Object.entries(s.hashes).sort()))return {reads,writes,sourceReads};
+  if(force&&!confirmImport&&valid&&s.complete===true&&c.scgReady===true&&s.period===period&&scgPubSame(s.marker,marker)&&!plan.length&&JSON.stringify(Object.entries(hashes).sort())===JSON.stringify(Object.entries(s.hashes).sort()))return {reads,writes,sourceReads};
   let committed=false,conflict=false;
   // Write all chunks against the same snapshot; only a final confirmed chunk marks ready.
   for(let offset=0;offset<Math.max(1,plan.length);offset+=SCG_DIST_BATCH){
@@ -1348,25 +1358,25 @@ async function scgDistPublish(epoch,event=null,force=false){
  }
  throw Error('Otra sesión o un cambio de SCG interrumpió la publicación. Se conserva la operación original; reintenta.');
 }
-function scgDistQueue(event=null,force=false){
+function scgDistQueue(event=null,force=false,confirmImport=false){
  // If two operations coalesce, use the latest confirmed event; gap detection safely rebuilds.
- scgDistEvent=event;scgDistForce=scgDistForce||force;scgDistRequested=true;scgDistMark(true);
+ if(confirmImport){scgDistMarkConfirmation(true);scgDistRetryCount=0}scgDistEvent=event;scgDistForce=scgDistForce||force;scgDistRequested=true;scgDistMark(true);
  if(scgDistTask)return scgDistTask;
  const epoch=sessionEpoch;
  scgDistTask=(async()=>{
   let last=null;
   while(scgDistRequested){
-   const next=scgDistEvent,repair=scgDistForce;scgDistEvent=null;scgDistForce=false;scgDistRequested=false;
+   const next=scgDistEvent,repair=scgDistForce,confirm=scgDistNeedsConfirmation();scgDistEvent=null;scgDistForce=false;scgDistRequested=false;
    try{
     scgDistSet('Publicando cambios confirmados…');
-    last=await scgDistPublish(epoch,next,repair);
-    if(!scgDistRequested){scgDistMark(false);scgLink.success();scgDistSet(last.obsolete?'Distribución ya recibió una publicación más reciente.':'Distribución actualizada · '+num(last.writes)+' escrituras de socios · '+num(last.reads)+' lecturas de publicación · '+num(last.sourceReads)+' lecturas SCG.')}
+    last=await scgDistPublish(epoch,next,repair,confirm);
+    if(!scgDistRequested){scgDistMark(false);scgDistMarkConfirmation(false);scgDistRetryCount=0;if(scgDistRetryTimer!==null){clearTimeout(scgDistRetryTimer);scgDistRetryTimer=null}scgLink.success();scgDistSet(last.obsolete?'Distribución ya recibió una publicación más reciente.':'Distribución actualizada · '+num(last.writes)+' escrituras de socios · '+num(last.reads)+' lecturas de publicación · '+num(last.sourceReads)+' lecturas SCG.')}
    }catch(e){
     scgDistMark(true);
     if(epoch===sessionEpoch){
      const device=scgDistUid;
      scgDistSet(e?.code==='permission-denied'&&device?'La operación SCG está confirmada. Distribución pendiente: solicitando vinculación a Administración.':'La operación SCG está confirmada. Publicación pendiente: '+(e?.message||'Error de conexión.'),true,e?.code==='permission-denied'?device:'');
-     if(e?.code==='permission-denied'&&device)void scgLink.request();
+     if(e?.code==='permission-denied'&&device)void scgLink.request();else scgDistScheduleRecovery(e,epoch);
     }
     if(!scgDistRequested)break;
    }
@@ -1383,9 +1393,9 @@ async function scgDistRetry(){
 }
 
 // Await publication after confirmed business operation; failure never invalidates a saved photo/report.
-async function scgPubSafe({event=null,force=false,channel=SCG_PUBLIC_CENTER}={}){
+async function scgPubSafe({event=null,force=false,channel=SCG_PUBLIC_CENTER,confirmImport=false}={}){
  if(S.mode!=='cloud'||channel!==SCG_PUBLIC_CENTER)return true;
- void scgDistQueue(event,force);
+ void scgDistQueue(event,force,confirmImport);
  try{
   if(scgPublicTask){try{await scgPublicTask}catch{}}
   const task=event&&event.kind!=='import'?scgPubIncrement(event):scgPubFull(force);scgPublicTask=task;
@@ -1441,7 +1451,7 @@ async function applyImport(){
     const distMarker=await FB.runTransaction(db,async tx=>{let r=await tx.get(cref);if(r.data()?.importLock?.id!==lockId)throw Error('Bloqueo perdido.');tx.update(cref,{lastDate:p.date,revision:p.revision+1,importLock:FB.deleteField(),...(p.channel===SCG_PUBLIC_CENTER?{portalImportPending:false}:{})});return p.channel===SCG_PUBLIC_CENTER?scgPubMarker({...r.data(),lastDate:p.date,revision:p.revision+1,importLock:null,portalImportPending:false}):null;});locked=false;if(distBase&&distMarker)distEvent={kind:'import',base:distBase,marker:distMarker,changes:distChanges};
    }
   }
-  const portalOk=await scgPubSafe({channel:p.channel,event:distEvent});if(epoch!==sessionEpoch)return;S.preview=null;S.importText='';S.importError='';resetReportViews();S.busy=false;await go('towers');toast('Reporte actualizado. '+p.plan.counts.unchanged+' pedidos sin cambios.'+(portalOk?'':' Consulta pública pendiente de publicar.'));
+  const portalOk=await scgPubSafe({channel:p.channel,event:distEvent,confirmImport:true});if(epoch!==sessionEpoch)return;S.preview=null;S.importText='';S.importError='';resetReportViews();S.busy=false;await go('towers');toast('Reporte actualizado. '+p.plan.counts.unchanged+' pedidos sin cambios.'+(portalOk?'':' Consulta pública pendiente de publicar.'));
  }catch(e){
   if(locked&&epoch===sessionEpoch)try{let cref=FB.doc(db,'centers',p.channel);await FB.runTransaction(db,async tx=>{let r=await tx.get(cref);if(r.data()?.importLock?.id===lockId)tx.update(cref,{importLock:FB.deleteField()});});}catch{}
   if(epoch===sessionEpoch){S.busy=false;S.preview=null;importFailure(e);S.view='settings';render();}
@@ -1508,7 +1518,9 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-action
  }
  }catch(e){error(e)}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modal').hidden)closeModal();if(e.key==='Enter'&&e.target.id==='socioSearch'){e.preventDefault();document.querySelector('[data-action=locate-socio]')?.click();}if(e.key==='Enter'&&['loginPass','loginUser'].includes(e.target.id)){e.preventDefault();document.querySelector('[data-action=login]')?.click()}});
-window.addEventListener('online',paintConnection);window.addEventListener('online',()=>{if(scgDistPending())void scgDistRetry()});window.addEventListener('offline',paintConnection);
+let scgDistLastWake=0;
+function scgDistWake(){if(S.mode==='cloud'&&S.profile?.enabled&&scgDistPending()&&!S.busy&&!S.preview&&!scgDistTask&&!scgLink.pending()&&document.visibilityState!=='hidden'&&navigator.onLine!==false&&Date.now()-scgDistLastWake>=120000){scgDistLastWake=Date.now();void scgDistQueue()}}
+window.addEventListener('online',paintConnection);window.addEventListener('online',scgDistWake);window.addEventListener('focus',scgDistWake);document.addEventListener('visibilitychange',scgDistWake);window.addEventListener('offline',paintConnection);
 window.addEventListener('storage',e=>{if(e.key===LS&&S.mode==='demo'){try{demo=JSON.parse(e.newValue);syncDemo();render()}catch{}}});
 render();setupCloud(BUNDLED_FIREBASE_CONFIG,false);
 
